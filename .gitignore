@@ -9,9 +9,6 @@ Thumbs.db
 # user-supplied reference photos: rights unverified, never commit or deploy
 kyunghee pictures/
 
-# temporary before/after renders made while modelling from the reference photos (not published)
-docs/screenshots/places/
-
 # Chromium / Playwright logs written by the bake and benchmark scripts
 debug.log
 *.log
@@ -20,5 +17,5 @@ debug.log
 .vscode/
 .claude/settings.local.json
 
-# benchmark scratch output (the summary is in docs/PERFORMANCE.md; pass --out docs/perf/<name>.json to keep one)
-docs/perf/*.tmp.json
+# documentation, screenshots and benchmark output (kept local)
+docs/

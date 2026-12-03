@@ -22,6 +22,7 @@
       <div class="title"><span class="ko">경희대학교 국제캠퍼스</span></div>
       <div class="subtitle">Kyung Hee University Global Campus, Yongin. A 3D digital twin at 1:1 scale</div>
     </div>
+    <button class="ghost-btn" id="openVisitors" title="Where visitors come from" aria-label="Visitors" aria-haspopup="dialog"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg><span>Visitors</span></button>
     <button class="ghost-btn" id="openAbout" title="Data and accuracy" aria-label="Data and accuracy"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>Data and accuracy</span></button>
   </header>
 
@@ -147,6 +148,14 @@
   <dialog id="about">
     <form method="dialog"><button class="icon-btn close" aria-label="Close">✕</button></form>
     <div id="aboutBody"></div>
+  </dialog>
+
+  <!-- The counter image loads with the page (that is what counts the visit); the dialog only shows it. -->
+  <dialog id="visitors" aria-labelledby="visitorsTitle">
+    <form method="dialog"><button class="icon-btn close" aria-label="Close">✕</button></form>
+    <h2 id="visitorsTitle">Visitors</h2>
+    <a href="https://info.flagcounter.com/TVT0" target="_blank" rel="noopener"><img src="https://s05.flagcounter.com/count2/TVT0/bg_FFFFFF/txt_000000/border_CCCCCC/columns_7/maxflags_250/viewers_0/labels_1/pageviews_0/flags_0/percent_0/" alt="Flag Counter" border="0"></a>
+    <p class="note">Click the flags for the full statistics on Flag Counter.</p>
   </dialog>
 
   <script type="module" src="js/main.js"></script>

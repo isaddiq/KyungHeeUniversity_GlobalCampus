@@ -548,6 +548,7 @@ async function main() {
   });
 
   // ---------------- about / provenance ----------------
+  $("#openVisitors").onclick = () => $("#visitors").showModal();
   $("#openAbout").onclick = () => { $("#aboutBody").innerHTML = aboutHtml(summary, dem); $("#about").showModal(); };
 
   applyViz("realistic");
