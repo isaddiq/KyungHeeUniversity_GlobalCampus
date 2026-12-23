@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-11-22T06:03:18+00:00",
+  "generated_utc": "2026-12-23T14:53:01+00:00",
   "osm_timestamp": "2026-11-21T10:16:19Z",
   "campus_bbox": {
     "south": 37.2366366,
@@ -146,49 +146,55 @@
     {
       "name": "Local playing-surface grades",
       "status": "pass",
-      "detail": "5 playing surfaces use estimated local levels. Original in-field relief is 2.57, 5.47, 6.09, 6.5, 13.8 m. Slope and hillshade use the rendered grades at 2.5 m/pixel.",
+      "detail": "6 playing surfaces use estimated local levels, each flat within 0.00 m. Original in-field relief is 2.31, 4.91, 5.25, 5.45, 5.94, 13.21 m. Slope and hillshade use the rendered grades at 2 m/pixel.",
       "values": [
         {
           "id": "way/326869014",
-          "source_span_m": 2.57,
+          "source_span_m": 2.31,
           "modelled_span_m": 0.0,
-          "height_m": 69.72
+          "height_m": 67.0
         },
         {
           "id": "way/455725380",
-          "source_span_m": 5.47,
+          "source_span_m": 4.91,
           "modelled_span_m": 0.0,
-          "height_m": 69.77
+          "height_m": 67.5
+        },
+        {
+          "id": "way/829334052",
+          "source_span_m": 5.25,
+          "modelled_span_m": 0.0,
+          "height_m": 66.65
         },
         {
           "id": "way/801815068",
-          "source_span_m": 6.09,
+          "source_span_m": 5.45,
           "modelled_span_m": 0.0,
-          "height_m": 64.94
+          "height_m": 65.05
         },
         {
           "id": "way/326869011",
-          "source_span_m": 6.5,
+          "source_span_m": 5.94,
           "modelled_span_m": 0.0,
-          "height_m": 64.57
+          "height_m": 64.79
         },
         {
           "id": "way/801815067",
-          "source_span_m": 13.8,
+          "source_span_m": 13.21,
           "modelled_span_m": 0.0,
-          "height_m": 68.29
+          "height_m": 68.51
         }
       ]
     },
     {
       "name": "Main Gate boulevard crossfall",
       "status": "pass",
-      "detail": "The modeled carriageway varies by at most 0.07 m across 8.8 m, with 0.53 m of centreline relief in the sampled corridor. Profile estimated from FABDEM and panoramas 5147–5148."
+      "detail": "The modeled carriageway varies by at most 0.11 m across 8.8 m, with 0.37 m of centreline relief in the sampled corridor. Profile estimated from FABDEM and panoramas 5147–5148."
     },
     {
       "name": "DTM vs mapped peak elevations (OSM ele)",
       "status": "pass",
-      "detail": "n=3; mean Δ -2.24 m, max |Δ| 3.54 m (매미산 156.1 vs 158.5 m, 아람산 146.3 vs 147.1 m, 독침산 105.5 vs 109.0 m). A 30 m DEM is expected to slightly underestimate summits.",
+      "detail": "n=3; mean Δ -2.71 m, max |Δ| 3.54 m (매미산 156.1 vs 158.5 m, 아람산 144.9 vs 147.1 m, 독침산 105.5 vs 109.0 m). A 30 m DEM is expected to slightly underestimate summits.",
       "values": [
         {
           "name": "매미산",
@@ -197,7 +203,7 @@
         },
         {
           "name": "아람산",
-          "dtm": 146.33,
+          "dtm": 144.92,
           "ele_osm": 147.1
         },
         {
@@ -233,9 +239,19 @@
       "detail": "0 overlapping footprint pairs (>1 m²) among 1105 buildings"
     },
     {
+      "name": "No terrain inside buildings",
+      "status": "pass",
+      "detail": "0 of 41 campus buildings have ground more than 0.5 m above their floor inside the walls. Every building stands on a level platform cut into the hill (estimated)."
+    },
+    {
       "name": "Buildings on sloping ground",
       "status": "info",
-      "detail": "22 of 42 campus buildings span >4 m of DTM relief. Their bases are set to the lowest ground point minus 1.5 m, so the uphill side is embedded in the slope and nothing floats."
+      "detail": "2 of 42 campus buildings span >4 m of finished ground."
+    },
+    {
+      "name": "Levels known on site",
+      "status": "pass",
+      "detail": "Artificial turf 2.3 m below the main gate, Peace Hall 17.3 m above it; road between the Engineering annex and the turf level within 0.00 m, and 0.05 m from the gate level; ground inside the gate within 0.23 m. The road to the Foreign Languages building stays within 0.35 m of the gate, Woojeongwon lies 7.0 m below it, Renaissance Park 0.6 m above it."
     },
     {
       "name": "Campus building heights",
@@ -266,7 +282,7 @@
     {
       "name": "Stylised Kyung Hee building appearance",
       "status": "info",
-      "detail": "Campus buildings use OpenStreetMap footprints and DTM ground. 23 buildings use photo-based façades in addition to the landmark models. Main gate: illustrative model on the footprint frame (59.24 × 5.54 m, opening 11.3 m from footprint vertices); its heights are estimated. Amphitheatre: 41 seating terraces sliced from the real DTM. None of this detail is surveyed."
+      "detail": "Campus buildings use OpenStreetMap footprints and DTM ground. 23 buildings use photo-based façades in addition to the landmark models. Main gate: illustrative model on the footprint frame (59.24 × 5.54 m, opening 11.3 m from footprint vertices); its heights are estimated. Amphitheatre: 33 seating terraces sliced from the real DTM. None of this detail is surveyed."
     },
     {
       "name": "North orientation",
@@ -280,7 +296,7 @@
     }
   ],
   "trees": {
-    "count": 17954,
-    "status": "VISUAL APPROXIMATION - not surveyed tree positions, except the first 'mapped_count' entries, which are OSM-mapped trees (natural=tree / tree_row) at their mapped positions (heights estimated)"
+    "count": 13601,
+    "status": "VISUAL APPROXIMATION - not surveyed tree positions. Cherry rows follow spring photographs (trunk positions estimated); woodland extent follows the unbuilt campus ground; evergreen stands located on winter aerial imagery."
   }
 }

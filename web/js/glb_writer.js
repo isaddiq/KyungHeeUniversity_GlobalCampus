@@ -71,11 +71,13 @@ export class GlbBuilder {
   }
 
   /** Adds a node under `parent` (node index) or as a scene root; returns the node index. */
-  addNode(name, { parent = null, mesh = -1, extras, translation } = {}) {
+  addNode(name, { parent = null, mesh = -1, extras, translation, rotation, scale } = {}) {
     const node = { name };
     if (mesh >= 0) node.mesh = mesh;
     if (extras) node.extras = extras;
     if (translation) node.translation = translation;
+    if (rotation) node.rotation = rotation;
+    if (scale) node.scale = scale;
     this.nodes.push(node);
     const i = this.nodes.length - 1;
     if (parent == null) this.roots.push(i);

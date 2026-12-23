@@ -1,25 +1,25 @@
 {
-  "description": "FABDEM V1-2 bare-earth DTM crop (orthometric, EGM2008), PixelIsPoint",
-  "format": "uint16 little-endian, row-major, row 0 = north edge; height = value*scale + offset",
-  "rows": 438,
-  "cols": 532,
-  "west": 127.00805555555556,
-  "south": 37.182500000000005,
-  "east": 127.15555555555555,
-  "north": 37.30388888888889,
-  "dlon": 0.0002777777777777778,
-  "dlat": 0.0002777777777777778,
+  "description": "Campus ground (orthometric, EGM2008): FABDEM V1-2 with building/canopy residue removed, graded roads, lots and building platforms (scripts/campus_terrain.py) and local grades from photographs (estimated)",
+  "format": "gzip of int16 little-endian deltas along each row (column 0: along the column), row 0 = north edge; height = value*scale + offset",
+  "rows": 777,
+  "cols": 562,
+  "west": 127.07545248763289,
+  "south": 37.23622604776927,
+  "east": 127.08811330370212,
+  "north": 37.250214330779635,
+  "dlon": 2.256829958864266e-05,
+  "dlat": 1.8026137899952362e-05,
   "scale": 0.01,
-  "offset": 9.0,
-  "quantisation_error_max_m": 0.0,
+  "offset": 46.0,
+  "quantisation_error_max_m": 0.005,
   "spacing_m": {
-    "x": 24.616,
-    "y": 30.819
+    "x": 2.0,
+    "y": 2.0
   },
   "stats": {
-    "min": 10.5,
-    "max": 352.5,
-    "mean": 76.96
+    "min": 47.2,
+    "max": 145.33,
+    "mean": 79.11
   },
   "vertical_datum": "EGM2008 geoid (EPSG:3855)",
   "geoid": {
@@ -136,16 +136,16 @@
   },
   "overlays": {
     "rectangle_deg": [
-      127.06918353310523,
-      37.23123546891708,
-      127.09440026689478,
-      37.25520533108292
+      127.0754412034831,
+      37.236217034700324,
+      127.08812458785191,
+      37.25022334384858
     ],
-    "width": 894,
-    "height": 1064,
+    "width": 562,
+    "height": 777,
     "pixel_m": [
-      2.5,
-      2.5
+      2.0,
+      2.0
     ],
     "slope": "slope.jpg",
     "hillshade": "hillshade.png",

@@ -230,11 +230,11 @@ export function buildKhuPrimitives(viewer, dem, campusRecs, details, mobile, bak
   for (const fnt of pools) {
     const ring = fnt.coords.slice(0, -1);
     const N = dem.geoidN(ring[0][0], ring[0][1]);
-    const zw = (fnt.kind === "pond" ? fnt.ground_mean_m + 0.45 : fnt.ground_mean_m + 0.3) + N;
+    const zw = (fnt.kind === "pond" ? fnt.ground_mean_m + 0.45 : fnt.ground_mean_m + 0.34) + N;
     const pos = Cesium.Cartesian3.fromDegreesArray(ring.flat());
     stone.push(new Cesium.GeometryInstance({
-      geometry: new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(pos), height: fnt.ground_min_m - 0.6 + N, extrudedHeight: zw - 0.6, vertexFormat: Cesium.PerInstanceColorAppearance.VERTEX_FORMAT }),
-      attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.fromCssColorString("#7fa9c2")) },
+      geometry: new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(pos), height: fnt.ground_min_m - 0.6 + N, extrudedHeight: fnt.kind === "pond" ? zw - 0.6 : zw - 0.28, vertexFormat: Cesium.PerInstanceColorAppearance.VERTEX_FORMAT }),
+      attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.fromCssColorString(fnt.kind === "pond" ? "#6d8a80" : "#8fd0ea")) },
     }));
     const isPond = fnt.kind === "pond";
     if (!isPond) stone.push(new Cesium.GeometryInstance({
@@ -244,28 +244,8 @@ export function buildKhuPrimitives(viewer, dem, campusRecs, details, mobile, bak
     water.push(new Cesium.GeometryInstance({
       id: { kind: "landmark", props: { id: fnt.id, name: fnt.kind === "pond" ? "연못 · Theatre pond" : "분수 · Fountain pool (사색의 광장)", source: fnt.kind === "pond" ? "OSM natural=water outline" : "OSM amenity=fountain outline", ground: fnt.ground_mean_m } },
       geometry: new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(pos), height: zw, vertexFormat: Cesium.PerInstanceColorAppearance.VERTEX_FORMAT }),
-      attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.fromCssColorString("#4fb3e6").withAlpha(0.82)) },
+      attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.fromCssColorString(isPond ? "#48695f" : "#58a4bf").withAlpha(isPond ? 0.88 : 0.35)) },
     }));
-    // central fountain basin + jets (illustrative)
-    let cx = 0, cy = 0;
-    for (const [x, y] of ring) { cx += x; cy += y; }
-    cx /= ring.length; cy /= ring.length;
-    const mm = (h) => Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(cx, cy, h));
-    if (!isPond) stone.push(new Cesium.GeometryInstance({
-      geometry: new Cesium.CylinderGeometry({ length: 0.8, topRadius: 2.2, bottomRadius: 2.6, vertexFormat: Cesium.PerInstanceColorAppearance.VERTEX_FORMAT }),
-      modelMatrix: mm(zw + 0.2), attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.fromCssColorString("#ece8df")) },
-    }));
-    const jets = isPond
-      ? [[0, 0, 3.0], [9, 6, 2.0], [-9, -6, 2.0], [7, -8, 1.6], [-7, 8, 1.6], [12, -2, 1.4], [-12, 2, 1.4]]
-      : [[0, 0, 5.5], [3.5, 0, 2.2], [-3.5, 0, 2.2], [0, 3.5, 2.2], [0, -3.5, 2.2]];
-    for (const [dxm, dym, hj] of jets) {
-      const lo = cx + dxm / (111320 * Math.cos(cy * Math.PI / 180)), la = cy + dym / 110950;
-      water.push(new Cesium.GeometryInstance({
-        geometry: new Cesium.CylinderGeometry({ length: hj, topRadius: 0.05, bottomRadius: 0.22, vertexFormat: Cesium.PerInstanceColorAppearance.VERTEX_FORMAT }),
-        modelMatrix: Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(lo, la, zw + hj / 2)),
-        attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.WHITE.withAlpha(0.55)) },
-      }));
-    }
   }
   for (const inst of stone) exportGeoms.push({ group: "Water features", name: "Pool rim / basin", inst });
   for (const inst of water) exportGeoms.push({ group: "Water features", name: inst.id?.props?.name ?? "Water jet", inst });

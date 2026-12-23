@@ -5,10 +5,9 @@
     python scripts/bake_models.py --check    # CI: exit 1 if web/data/baked does not match its inputs
 
 What it produces (all referenced from web/data/baked/manifest.json, file names carry a content hash):
-  buildings.<h>.json/.bin       every campus building and landmark model (one item per building)
-  ground_objects.<h>.json/.bin  fountains, hedges, terraces, nets, stairs, cherry trees ... (one item each)
-  (trees are not baked: generating them in the browser is cheaper than downloading ~4 MB; see docs/PERFORMANCE.md)
-  ground.<h>.json               ground.json with its surface polygons validated (and the baked objects removed)
+  buildings.<h>.json/.bin.gz    every campus building and landmark model (one item per building)
+  ground_objects.<h>.json/.bin  fountains, hedges, terraces, nets, stairs ... (one item each)
+  (trees are instanced in the browser from web/data/trees.bin.gz and need no bake)
   details.<h>.json              campus_details.json without the modelling specs (only needed to generate models)
 
 The geometry is made by the site's own generator code (web/js/*) running in headless Chromium via
@@ -21,6 +20,7 @@ from __future__ import annotations
 import argparse
 import base64
 import functools
+import gzip
 import hashlib
 import http.server
 import json
@@ -35,15 +35,14 @@ OUT = WEB / "data" / "baked"
 D = "web/data/"
 J = "web/js/"
 COMMON = [J + "mesh.js", J + "baked.js", J + "dem_core.js", J + "terrain.js", "tools/bake.js", "scripts/bake_models.py",
-          D + "terrain/dtm.bin", D + "terrain/dtm.json", D + "terrain/terrain_mods.json"]
+          D + "terrain/dtm.bin.gz", D + "terrain/dtm.json"]
 INPUTS = {
     "buildings": COMMON + [J + "khu_buildings.js", J + "khu_landmarks.js", J + "gate_sculpture.js",
                            D + "buildings_campus.geojson", D + "campus_details.json"],
     "ground_objects": COMMON + [J + "ground_objects.js", J + "khu_landmarks.js", J + "gate_sculpture.js", D + "ground.json"],
-    "ground": ["tools/bake.js", "scripts/bake_models.py", D + "ground.json"],
-    "details": ["scripts/bake_models.py", D + "campus_details.json"],
+    "details": ["scripts/bake_models.py", D + "campus_details.json", D + "ground.json"],
 }
-GEOMETRY = ("buildings", "ground_objects")   # trees: generated in the browser (2.6k trees bake to ~4 MB gz vs 37 kB source)
+GEOMETRY = ("buildings", "ground_objects")
 TEXT = (".js", ".json", ".geojson", ".py", ".html")
 
 
@@ -90,7 +89,7 @@ def check(manifest: dict | None) -> list[str]:
         for f in (e["manifest"], e["bin"]):
             if not (OUT / f).exists():
                 problems.append(f"{g}: {f} missing")
-    for g, key in (("ground", "ground"), ("details", "details")):
+    for g, key in (("details", "details"),):
         if manifest.get("inputs", {}).get(g) != inputs_hash(g):
             problems.append(f"{g}: inputs changed since the bake")
         if not manifest.get(key) or not (OUT / manifest[key]).exists():
@@ -148,8 +147,6 @@ def main():
     manifest.setdefault("groups", {}); manifest.setdefault("inputs", {})
     todo = [g for g in GEOMETRY if a.force or manifest["groups"].get(g, {}).get("inputs") != inputs_hash(g)
             or not all((OUT / manifest["groups"][g][k]).exists() for k in ("manifest", "bin"))]
-    if a.force or manifest["inputs"].get("ground") != inputs_hash("ground") or not (OUT / str(manifest.get("ground"))).exists():
-        todo.append("ground")
     keep = set()
     if todo:
         print("baking:", ", ".join(todo), flush=True)
@@ -160,7 +157,9 @@ def main():
                 continue
             data = base64.b64decode(res[g]["b64"])
             gm = res[g]["manifest"]
-            bin_name = content_name(g, data, ".bin")
+            raw_size = len(data)
+            data = gzip.compress(data, 9, mtime=0)
+            bin_name = content_name(g, data, ".bin.gz")
             gm["bin"] = bin_name
             meta = json.dumps(gm, separators=(",", ":"), ensure_ascii=False).encode()
             man_name = content_name(g, meta, ".json")
@@ -168,15 +167,9 @@ def main():
             (OUT / man_name).write_bytes(meta)
             manifest["groups"][g] = {"manifest": man_name, "bin": bin_name, "inputs": inputs_hash(g),
                                      "items": len(gm["items"]), "vertices": gm["vertices"], "triangles": gm["indices"] // 3,
-                                     "bytes": len(data), "duplicate_vertices_removed": gm["duplicateVerticesRemoved"]}
+                                     "bytes": raw_size, "bytes_gzip": len(data), "duplicate_vertices_removed": gm["duplicateVerticesRemoved"]}
             print(f"  {g}: {len(gm['items'])} items, {gm['vertices']} vertices, {gm['indices'] // 3} triangles, "
                   f"{len(data) / 1024:.0f} kB (+{len(meta) / 1024:.0f} kB index), {gm['duplicateVerticesRemoved']} duplicate vertices removed")
-        if "ground" in todo:
-            data = json.dumps(res["ground"]["data"], separators=(",", ":"), ensure_ascii=False).encode()
-            manifest["ground"] = content_name("ground", data, ".json")
-            (OUT / manifest["ground"]).write_bytes(data)
-            manifest["inputs"]["ground"] = inputs_hash("ground")
-            print(f"  ground: {len(res['ground']['data']['fills'])} surface polygons kept, {res['ground']['dropped']} degenerate dropped")
     else:
         print("geometry inputs unchanged: nothing to bake")
     details = json.loads((WEB / "data" / "campus_details.json").read_text(encoding="utf8"))
@@ -184,10 +177,14 @@ def main():
     manifest["details"] = content_name("details", data, ".json")
     (OUT / manifest["details"]).write_bytes(data)
     manifest["inputs"]["details"] = inputs_hash("details")
+    # the fountains' water surfaces are built at run time from their outlines
+    ground = json.loads((WEB / "data" / "ground.json").read_text(encoding="utf8"))
+    manifest["fountains"] = [o for o in ground["objects"] if o["k"] in ("fountain", "pool_basins")]
+    manifest.pop("ground", None); manifest["inputs"].pop("ground", None)
     manifest["version"] = 1
     manifest["note"] = "Generated by scripts/bake_models.py - do not edit. Geometry format: web/js/baked.js."
     # drop files of earlier bakes that the manifest no longer references
-    keep = {manifest["ground"], manifest["details"], "manifest.json"}
+    keep = {manifest["details"], "manifest.json"}
     for e in manifest["groups"].values():
         keep |= {e["manifest"], e["bin"]}
     for f in OUT.iterdir():

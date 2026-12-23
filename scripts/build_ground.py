@@ -19,7 +19,9 @@ from shapely.geometry import LineString, MultiLineString, Point, Polygon, box, s
 from shapely.geometry.polygon import orient
 from shapely.ops import substring, unary_union
 
-from common import WEB_DATA, read_json, write_json
+import plaza_layout
+import street_objects
+from common import MODEL_DATA, WEB_DATA, read_json, read_osm, write_json
 
 LAT_C = 37.2424
 MX = 111_320.0 * math.cos(math.radians(LAT_C))
@@ -113,6 +115,8 @@ GATE_STREET = [
     (127.0784470, 37.2475159), (127.0782620, 37.2475159), (127.0781922, 37.2474903),
     (127.0779669, 37.2474881), (127.0776263, 37.2474796), (127.0772508, 37.2474839),
 ]
+# paved lots east of the outdoor courts, not mapped in OSM (winter aerial imagery): cars, buses, overflow
+TERMINUS_LOTS = [(127.08386, 37.24026, 127.08431, 37.24099), (127.08438, 37.24024, 127.08497, 37.24100), (127.08503, 37.24022, 127.08577, 37.24099)]
 GATE_CONNECTOR = "way/1224707680"
 BB_SCHEME = {"way/585696427": "green", "way/585696429": "green"}          # 05: mint courts, terracotta keys
 ENGINEERING_TERRACE = "way/1385685749"
@@ -131,15 +135,14 @@ STROKES = {  # letter strokes in a 0.9 x 1.6 box
 }
 OBJ_EXTRA = []   # 3D ground objects produced while laying out surfaces (nets and terraces)
 STADIUM_SPECS = {
-    # 14 대운동장: concrete terrace steps all round the oval, sand running track, natural-grass field with a low
-    # green fence, goals at both ends, railing along the rim (13 reference photos, 2017-2025). Draped on the
-    # DTM (the 30 m DTM cannot hold a level field; 3D steps would float or bury).
-    "way/455725379": {"track": 9.0, "fence_h": 1.2, "rail_h": 1.1, "goals": True},
+    # 14 대운동장: concrete terrace steps all round the oval, sand running track, natural-grass field
+    # with goals at both ends and no railing round the grass (reference photos; user). Draped on the
+    # ground grid.
+    "way/455725379": {"track": 9.0, "goals": True},
 }
-from terrain_mods import (BOWLS as _BOWLS, BASKETBALL_COURTS, OBSERVATORY_APRON, TURF_STAIR,
-                          WOOJUNGWON_STAIR, WOOJUNGWON_STAIR_W, WOOJUNGWON_WALK)
-for _k, _v in _BOWLS.items():
-    STADIUM_SPECS.setdefault(_k, {}).update(_v)
+import stadium as site
+from terrain_mods import (GATE_GROUND, BASKETBALL_COURTS, ENGINEERING_LEVEL, OBSERVATORY_APRON, STADIUM_RAMP, STAIR_COURT,
+                          WOOJUNGWON_STAIR, WOOJUNGWON_STAIR_W, WOOJUNGWON_WALK, FLIGHTS, FORECOURT, ROCK_TERRACE)
 
 
 def _segments(ring_line, tol=1.5):
@@ -148,22 +151,15 @@ def _segments(ring_line, tol=1.5):
     return [LineString([pts[i], pts[i + 1]]) for i in range(len(pts) - 1) if math.dist(pts[i], pts[i + 1]) > 0.5]
 
 
-def stadium(poly_m, src):
-    sp = STADIUM_SPECS[src]
-    inner = poly_m.buffer(-sp["stands"])
-    field = poly_m.buffer(-(sp["stands"] + sp["track"]))
-    add_fill(poly_m.difference(inner), "terrace", src)
-    tread = (sp["stands"] - sp["ramp"]) / sp["steps"]
-    for i in range(0, sp["steps"]):
-        ring = poly_m.buffer(-(sp["ramp"] + i * tread))
-        if not ring.is_empty and ring.geom_type == "Polygon":
-            add_line(LineString(ring.exterior.coords), "tread", 0.1)
+def stadium(src):
+    """Pitch and track; the steps, the lower road and the walls round them come from stadium.py."""
+    sp, rim = STADIUM_SPECS[src], m(site.degrees(site.plan()["rim"]))
+    inner = rim.buffer(-site.STANDS)
+    field = inner.buffer(-sp["track"])
+    add_fill(rim.difference(inner.buffer(-0.3)), "terrace", src)
     add_fill(inner.difference(field), "sand", src)
     add_fill(field, "field", src)
-    for seg in _segments(field.exterior):
-        OBJ_EXTRA.append({"k": "net", "id": src, "c": coords(d(seg)), "h": sp["fence_h"]})
-    for seg in _segments(poly_m.buffer(-sp["ramp"] + 0.3).exterior):
-        OBJ_EXTRA.append({"k": "net", "id": src, "c": coords(d(seg)), "h": sp["rail_h"]})
+    add_fill(m(site.degrees(site.lane_area())), "concrete", "stadium-lower-road")
     if sp["goals"]:
         c, ua, ub, L, W = rect_frame(field)
         for sg in (-1, 1):
@@ -227,11 +223,11 @@ def engineering_terrace(land, oid, field_c, ua, ub, field_width):
     edging = stairs.intersection(unary_union(side_edges))
     surface("rim", edging, None, 0.49)
     stepped = stairs.difference(unary_union([*gardens, *accents, edging]))
-    rows = 9
+    rows = 14
     for i in range(rows):
         down = toe + (crest - toe) * i / rows
         up = toe + (crest - toe) * (i + 1) / rows
-        nose = down + 0.12
+        nose = down + 0.17
         surface("nosing", stepped.intersection(box(left, down, right, nose)), up, 0.12)
         surface("tread", stepped.intersection(box(left, nose, right, up)), up, 0.12)
     for bed in gardens:
@@ -297,36 +293,63 @@ def soccer(poly_m, src, land=None):
         add_line(arc_line(P, x - sg * 11 * s, 0, 9.15 * s, (math.pi if sg > 0 else 0) - a, (math.pi if sg > 0 else 0) + a, 16), "paint", 0.14)
 
 
+TENNIS = {  # surface, number of courts; the courts lie side by side along the longer side of the outline
+    TURF_TENNIS: ("hard", 4),                 # aerial panorama 4680: four north-south courts
+    "way/829334052": ("clay", 4),             # panorama 4744 and winter aerial: tan clay, four east-west courts, nets in one line
+}
+
+
 def tennis(poly_m, src):
     c, ua, ub, L, W = rect_frame(poly_m)
-    hard = src == TURF_TENNIS
-    if hard:
-        # Four north–south courts across the wider east–west span in aerial panorama 4680.
+    surface, n = TENNIS.get(src, ("acrylic", 0))
+    if n:
         ua, ub, L, W = ub, ua, W, L
-    n = 4 if hard else max(1, int((W + 3) // 17.0))
-    pitch = W / n
+    n = n or max(1, int((W + 3) // 17.0))
+    surround, play = {"hard": ("tennis_runoff", "tennis_hard"), "clay": ("clay", "clay_in"), "acrylic": ("court_out", "court_in")}[surface]
+    P, pitch = F(c, ua, ub), W / n
     for k in range(n):
         yc = -W / 2 + pitch * (k + 0.5)
-        P = F(c, ua, ub)
         Q = lambda x, y, yc=yc: P(x, y + yc)
-        surround = "tennis_runoff" if hard else "court_out"
-        play = "tennis_hard" if hard else "court_in"
-        add_fill(Polygon([Q(-15.5, -8.0), Q(15.5, -8.0), Q(15.5, 8.0), Q(-15.5, 8.0)]).intersection(poly_m), surround, src)
+        half = min(18.0, L / 2)
+        add_fill(Polygon([Q(-half, -pitch / 2), Q(half, -pitch / 2), Q(half, pitch / 2), Q(-half, pitch / 2)]).intersection(poly_m), surround, src)
         add_fill(Polygon([Q(-11.885, -5.485), Q(11.885, -5.485), Q(11.885, 5.485), Q(-11.885, 5.485)]), play, src)
-        add_line(rect_line(Q, -11.885, -5.485, 11.885, 5.485), "paint", 0.08)
+        paint = 0.13 if surface == "clay" else 0.08
+        add_line(rect_line(Q, -11.885, -5.485, 11.885, 5.485), "paint", paint)
         for y in (-4.115, 4.115):
-            add_line(LineString([Q(-11.885, y), Q(11.885, y)]), "paint", 0.08)
+            add_line(LineString([Q(-11.885, y), Q(11.885, y)]), "paint", paint)
         for x in (-6.4, 6.4):
-            add_line(LineString([Q(x, -4.115), Q(x, 4.115)]), "paint", 0.08)
-        add_line(LineString([Q(-6.4, 0), Q(6.4, 0)]), "paint", 0.08)
+            add_line(LineString([Q(x, -4.115), Q(x, 4.115)]), "paint", paint)
+        add_line(LineString([Q(-6.4, 0), Q(6.4, 0)]), "paint", paint)
         net = LineString([Q(0, -6.3), Q(0, 6.3)])
-        if hard:
-            OBJ_EXTRA.append({"k": "net", "id": src, "c": coords(d(net)), "h": 0.94, "post_spacing": 14})
-        else:
+        if surface == "acrylic":
             add_line(net, "net", 0.12)
-    if hard:
-        for segment in _segments(poly_m.exterior):
-            OBJ_EXTRA.append({"k": "net", "id": src, "c": coords(d(segment)), "h": 3.1})
+        else:
+            OBJ_EXTRA.append({"k": "net", "id": src, "c": coords(d(net)), "h": 0.94, "post_spacing": 14})
+    if surface == "acrylic":
+        return
+    for segment in _segments(poly_m.exterior):
+        OBJ_EXTRA.append({"k": "net", "id": src, "c": coords(d(segment)), "h": 3.1, **({"wall": 0.9} if surface == "clay" else {})})
+    if surface == "clay":                     # fence between the northern and southern pair, floodlight masts along both sides
+        OBJ_EXTRA.append({"k": "net", "id": src, "c": coords(d(LineString([P(-L / 2, 0), P(L / 2, 0)]).intersection(poly_m))), "h": 3.1})
+        for x in (-L / 2 + 0.7, L / 2 - 0.7):
+            for y in (-W / 2 + 1, -W / 4, W / 4, W / 2 - 1):
+                OBJ_EXTRA.append({"k": "mast", "id": src, "p": coords(d(Point(P(x, y))))[0], "h": 9.5, "axis": [round(-math.copysign(ua[0], x), 4), round(-math.copysign(ua[1], x), 4)]})
+
+
+def stair_frame(s, t):
+    """Point s metres uphill and t to the north in the frame of the Engineering stair court."""
+    (x0, y0), (x1, y1) = (m(Point(p)).coords[0] for p in STAIR_COURT)
+    L = math.hypot(x1 - x0, y1 - y0)
+    ux, uy = (x1 - x0) / L, (y1 - y0) / L
+    return x0 + ux * s - uy * t, y0 + uy * s + ux * t
+
+
+def stair_court_cuts():
+    """Ground kept below the sunken floor and the landing: (polygon in degrees, level, margin)."""
+    turf = next(q["height_m"] for q in read_json(WEB_DATA / "terrain" / "terrain_mods.json")["base"] if q["id"] == "sports-plaza")
+    rise = ENGINEERING_LEVEL - turf
+    part = lambda a, b, w: d(Polygon([stair_frame(a, -w), stair_frame(b, -w), stair_frame(b, w), stair_frame(a, w)]))
+    return [(part(0, 9, 5.5), turf - 0.1, 0.0), (part(9, 14.5, 6.5), turf + 0.44 * rise - 0.4, 0.0), (part(14.5, 17.0, 7), ENGINEERING_LEVEL - 1.4, 0.0)]
 
 
 def turf_access():
@@ -338,9 +361,12 @@ def turf_access():
         OBJ_EXTRA.append({"k": "pergola", "id": "turf-shelter-" + name, "p": p, "axis": [0.03345, -0.99944],
                           "length": long, "width": wide, "open_roof": name == "centre",
                           "source": "KHU aerial panorama 4680; approximate plan registration from the turf corners"})
-    add_line(m(LineString(TURF_STAIR)), "road_paving", 3.1, "turf-engineering-stair")
-    OBJ_EXTRA.append({"k": "stair", "id": "turf-engineering-stair", "c": TURF_STAIR, "w": 3.0,
-                      "source": "KHU aerial panorama 4680; Engineering-side return stair beside the tennis plaza"})
+    (x0, y0), (x1, y1) = (m(Point(p)).coords[0] for p in STAIR_COURT)
+    L = math.hypot(x1 - x0, y1 - y0)
+    plaza = next(q["height_m"] for q in read_json(WEB_DATA / "terrain" / "terrain_mods.json")["base"] if q["id"] == "sports-plaza")
+    OBJ_EXTRA.append({"k": "stair_court", "id": "turf-engineering-stair", "p": STAIR_COURT[0], "axis": [round((x1 - x0) / L, 6), round((y1 - y0) / L, 6)],
+                      "length": round(L, 2), "rise": round(ENGINEERING_LEVEL - plaza, 2),
+                      "source": "overhead photograph in reference folder 05 and winter aerial imagery; dimensions estimated"})
     # The east shelter is replaced by the white pavilion of the Engineering Annex renderings (KHU, 2026): a raised
     # deck at the east end of the plaza with a flat-roofed pavilion, planters, pergola-covered steps down to the
     # west and white pillars along the tennis fence. Anchor = north-east corner of the deck; s runs south.
@@ -349,42 +375,85 @@ def turf_access():
                       "source": "Official College of Engineering Annex renderings (KHU, 2026); plan estimated from the turf and court outlines"})
 
 
+def library_plaza():
+    """Paving, lawns and planting beds of 사색의 광장 (plaza_layout.py)."""
+    poly = lambda pts: m(Polygon(plaza_layout.ring(pts)))
+    rect = plaza_layout.rect
+    add_fill(poly(rect(4, 194, -45, 48)), "plaza_stone", PLAZA_ID)
+    for v in plaza_layout.BANDS_V:
+        for side in (-0.55, 0.55):
+            add_fill(poly(rect(20, 157, v + side - 0.16, v + side + 0.16)), "plaza_band", PLAZA_ID)
+    for u in plaza_layout.BANDS_U:
+        for side in (-0.55, 0.55):
+            add_fill(poly(rect(u + side - 0.16, u + side + 0.16, -44, 47)), "plaza_band", PLAZA_ID)
+    for g in [*(rect(*r) for r in plaza_layout.LAWNS.values()), *plaza_layout.TRIANGLES.values()]:
+        add_fill(poly(g), "lawn", PLAZA_ID)
+    for g in plaza_layout.BEDS.values():
+        add_fill(poly(rect(*g)), "bed", PLAZA_ID)
+    OBJ_EXTRA.extend(plaza_layout.objects())
+    OBJ_EXTRA.extend(street_objects.objects())
+
+
+AVENUE = "way/326869059"       # 벚꽃길: climbs south from the 예술·디자인대학관 car park, in line with its portico
+PLAZA_ID = "way/585696477"     # 사색의 광장
+
+
 def cherry_blossoms(roads, land, clip):
-    """Photo-identified flowering rows on the boulevard and the Multimedia approach."""
+    """Yoshino cherries (왕벚나무) where the spring photographs show them. Rows and sides come from the photographs;
+    the spacing and each trunk position are estimated, except the OSM-mapped trunks on the boulevard."""
     by_id = {f["properties"]["id"]: m(shape(f["geometry"])) for f in roads}
-    buildings = read_json(WEB_DATA / "buildings.geojson")["features"]
+    areas = {f["properties"]["id"]: m(shape(f["geometry"])) for f in land}
+    buildings = read_json(MODEL_DATA / "buildings.geojson")["features"]
     blocked = unary_union(
-        [m(shape(f["geometry"])).buffer(1.6) for f in buildings if f["properties"]["in_campus"]] +
-        [m(shape(f["geometry"])) for f in land if f["properties"]["in_campus"] and f["properties"]["class"] in ("sport", "parking", "water")] +
+        [m(shape(f["geometry"])).buffer(3.2) for f in buildings if f["properties"]["in_campus"]] +
+        [m(shape(f["geometry"])).buffer(0.8) for f in land if f["properties"]["in_campus"] and f["properties"]["class"] in ("sport", "parking", "water")] +
+        [m(Polygon(plaza_layout.ring(plaza_layout.rect(4, 194, -44.5, 48))))] +
         [by_id[f["properties"]["id"]].buffer(f["properties"]["width_m"] / 2 + 0.9)
          for f in roads if f["properties"]["in_campus"] and f["geometry"]["type"] == "LineString"
          and f["properties"].get("tunnel") not in ("yes", "building_passage")])
     result, placed = [], []
 
-    def add(p, source, tree_id=None):
-        if not clip.covers(p) or blocked.covers(p) or any(p.distance(q) < 4.3 for q in placed):
+    def add(p, source, tree_id=None, size=1.0):
+        if not clip.covers(p) or blocked.covers(p) or any(p.distance(q) < 4.6 for q in placed):
             return
-        index = len(placed)
+        i = len(placed)
         placed.append(p)
-        result.append({"k": "cherry", "id": tree_id or f"photo-cherry-{index + 1}", "p": coords(d(p))[0],
-                       "h": round(5.35 + 1.65 * (0.5 + 0.5 * math.sin(index * 4.31)), 2),
-                       "rot": round((index * 1.37) % (2 * math.pi), 3), "source": source})
+        h = (7.6 + 2.0 * math.sin(i * 4.31)) * size
+        result.append({"id": tree_id or f"photo-cherry-{i + 1}", "p": coords(d(p))[0], "h": round(h, 2), "source": source})
 
-    source = "Gate approach and campus cherry avenue spring photographs"
-    for e in read_json(WEB_DATA.parent.parent / "data" / "raw" / "osm_overpass.json")["elements"]:
+    def row(line, offsets, step, source, a=0.0, b=None, size=1.0):
+        """A row at each signed offset (m, + = left) from a line, between stations a and b."""
+        for k, off in enumerate(offsets):
+            e = line.offset_curve(off) if off else line
+            for part in ([e] if e.geom_type == "LineString" else e.geoms):
+                k0, k1 = a / line.length * part.length, (line.length if b is None else b) / line.length * part.length
+                s_ = k0 + (step / 2 if k % 2 else 0.0)
+                while s_ < k1:
+                    j = len(placed) + k * 17
+                    q = part.interpolate(s_)
+                    add(Point(q.x + 0.7 * math.sin(j * 2.3), q.y + 0.7 * math.cos(j * 1.7)), source, size=size)
+                    s_ += step
+
+    src = "gate boulevard spring photographs (blossoms along both sides)"
+    for e in read_osm()["elements"]:
         lon, lat = e.get("lon", 0), e.get("lat", 0)
         if e.get("tags", {}).get("natural") == "tree" and 127.07859 <= lon <= 127.07867 and 37.24574 <= lat <= 37.24669:
-            add(m(Point(lon, lat)), source + "; mapped trunk position; species inferred from the row", f"node/{e['id']}")
+            add(m(Point(lon, lat)), src + "; mapped trunk position, species inferred from the row", f"node/{e['id']}")
+    row(by_id["way/764171420"], (11.2, -11.2), 7.5, src, 20, 285)
 
-    west_road_edge = by_id["way/764171420"].offset_curve(9.6)
-    for s in range(92, 269, 9):
-        add(west_road_edge.interpolate(s), source + "; estimated trunk position")
+    # OSM order runs from the Art and Design car park uphill: the first ~135 m are the avenue
+    row(by_id[AVENUE], (6.3, -6.3, 12.5, -12.5), 6.5, "campus cherry avenue photographs: both sides, closing overhead", 4, 175, 1.12)
+    row(by_id["way/326869074"], (5.0, -5.0), 8.0, "amphitheatre approach, continuing the avenue")
 
-    approach = LineString(list(by_id["way/423471655"].coords)[12:20])
-    for side in (-1, 1):
-        edge = approach.offset_curve(side * 4.7)
-        for s in range(5 + (2 if side > 0 else 0), round(edge.length) - 3, 8):
-            add(edge.interpolate(s), "Multimedia Hall spring walkway photographs; estimated trunk position")
+    # blossom belts behind the pergolas along both long sides of the plaza (spring aerial from the side)
+    for k, v in enumerate((56, 73, 80, -46.5, -53, -66, -73)):
+        ends = [plaza_layout.lonlat(u, v) for u in (22, 186 - 4 * (k % 3))]
+        row(m(LineString(ends)), (0,), 6.8, "spring aerial of 사색의 광장: blossom belts along both long sides", size=1.05)
+
+    row(LineString(list(by_id["way/423471655"].coords)[8:]), (4.9, -4.9), 7.5, "Multimedia Hall and stadium spring photographs")
+    row(LineString(list(by_id["way/455725472"].coords)[1:6]), (5.6,), 9.0, "College of Engineering front through blossoms")
+    row(LineString(areas["way/326869038"].buffer(4.0).exterior.coords), (0,), 9.0, "theatre pond bank (visitor reports of blossoms at the pond)")
+    row(LineString(areas["way/455726192"].buffer(-4.0).exterior.coords), (0,), 13.0, "Renaissance Park spring photograph", size=0.85)
     return result
 
 
@@ -400,9 +469,11 @@ def basketball_frames(land):
             for oid, (x, y), offset in zip(BASKETBALL_COURTS, centers, lateral)}
 
 
-def basketball(poly_m, src, frame=None):
+def basketball(poly_m, src, frame=None, turf=None):
     c, ua, ub, L, W = rect_frame(poly_m)
-    P = F(*(frame if frame is not None else (c, ua, ub)))
+    if frame is not None:
+        c, ua, ub = frame
+    P = F(c, ua, ub)
     # A common inset fits both mapped pads and matches the spacing in the overhead photograph.
     s = 0.94 if frame is not None else min(1.0, (L - 2) / 28.0, (W - 2) / 15.0)
     hl, hw = 14 * s, 7.5 * s
@@ -423,6 +494,11 @@ def basketball(poly_m, src, frame=None):
         x = sg * hl
         add_line(LineString([P(x, -2.45 * s), P(x - sg * 5.8 * s, -2.45 * s), P(x - sg * 5.8 * s, 2.45 * s), P(x, 2.45 * s)]), "paint", 0.08)
         add_line(arc_line(P, x - sg * 1.575 * s, 0, 6.75 * s, (math.pi if sg > 0 else 0) - 1.35, (math.pi if sg > 0 else 0) + 1.35, 24), "paint", 0.08)
+        OBJ_EXTRA.append({"k": "hoop", "id": src, "p": coords(d(Point(P(x, 0))))[0], "axis": [round(-sg * ua[0], 4), round(-sg * ua[1], 4)]})
+    if frame is not None and turf is not None:  # two lamp posts per court on the side of the turf field
+        side = 1 if Point(P(0, 40)).distance(turf) < Point(P(0, -40)).distance(turf) else -1
+        for x in (-hl * 0.6, hl * 0.6):
+            OBJ_EXTRA.append({"k": "mast", "id": src, "p": coords(d(Point(P(x, side * (hw + 0.4)))))[0], "h": 6.5, "axis": [round(-side * ub[0], 4), round(-side * ub[1], 4)]})
 
 
 def parking(poly_m, src):
@@ -450,8 +526,8 @@ def dashed(ln, dash, gap):
 
 
 def main():
-    roads = read_json(WEB_DATA / "roads.geojson")["features"]
-    land = read_json(WEB_DATA / "landcover.geojson")["features"]
+    roads = read_json(MODEL_DATA / "roads.geojson")["features"]
+    land = read_json(MODEL_DATA / "landcover.geojson")["features"]
     details = read_json(WEB_DATA / "campus_details.json")
     clip = details["clip"]
     clip_m = m(Polygon(clip["rings"][0]))
@@ -459,6 +535,7 @@ def main():
     observatory_parking = next(mod for mod in terrain["base"] if mod["id"] == "observatory-parking")
     add_fill(m(Polygon(observatory_parking["ring"])).intersection(clip_m), "concrete", OBSERVATORY_APRON)
     court_frames = basketball_frames(land)
+    turf_m = next((m(shape(f["geometry"])) for f in land if f["properties"]["id"] == "way/326869014"), None)
     surf = {"trunk": "asphalt", "primary": "asphalt", "secondary": "asphalt", "tertiary": "asphalt", "unclassified": "asphalt",
             "residential": "asphalt", "service": "asphalt", "living_street": "asphalt", "track": "gravel",
             "pedestrian": "paving", "footway": "paving", "cycleway": "asphalt_red", "path": "path", "steps": "steps"}
@@ -479,9 +556,9 @@ def main():
             elif "tennis" in sport:
                 add_fill(g, "court_surround", src); tennis(g, src)
             elif "basketball" in sport:
-                basketball(g, src, court_frames.get(src))
+                basketball(g, src, court_frames.get(src), turf_m)
             elif src in STADIUM_SPECS:
-                stadium(g, src)
+                stadium(src)
             elif "baseball" in sport:
                 add_fill(g, "dirt", src)
             else:
@@ -503,6 +580,14 @@ def main():
         counts[k] = counts.get(k, 0) + 1
     add_fill(m(Polygon(GATE_PAVING)).intersection(clip_m), "paving", "main-gate-paving")
     add_fill(m(Polygon(GATE_STREET)).intersection(clip_m), "asphalt", "main-gate-street")
+    # 선승관 (Peace Hall): paved forecourt between the arcade and the hilltop road (reference folder 17)
+    halls = {f["properties"]["id"]: m(shape(f["geometry"])) for f in read_json(MODEL_DATA / "buildings.geojson")["features"]
+             if f["properties"]["in_campus"]}
+    hill_road = m(shape(next(f["geometry"] for f in roads if f["properties"]["id"] == "way/164635797")))
+    add_fill(halls["way/585696506"].buffer(13).intersection(hill_road.buffer(27)).intersection(clip_m), "parking", "peace-hall-forecourt")
+    for oid, g in halls.items():             # narrow paved strip along the walls
+        if g.area > 150 and oid not in ("way/474531805", "way/473963422"):   # not at the amphitheatre or under the open gate
+            add_fill(g.buffer(1.8, join_style=2).difference(g).intersection(clip_m), "concrete", oid)
     unmarked_areas = []
     for oid, model in details.get("photo_buildings", {}).items():
         for surface in model.get("pavement", []):
@@ -512,10 +597,20 @@ def main():
             if surface.get("unmarked"):
                 unmarked_areas.append(g)
     turf_access()
+    library_plaza()
+    for k, lot in enumerate(TERMINUS_LOTS):
+        add_fill(m(box(*lot)), "parking", f"terminus-lot-{k + 1}")
+    r = STADIUM_RAMP
+    x, y = m(Point(r["p"])).coords[0]
+    add_line(LineString([(x - r["axis"][0] * 2, y - r["axis"][1] * 2), (x + r["axis"][0] * (r["length"] - 1.5), y + r["axis"][1] * (r["length"] - 1.5))]), "road_asphalt", 2 * r["half"], "stadium-ramp")
     add_line(m(LineString(WOOJUNGWON_WALK)), "road_paving", WOOJUNGWON_STAIR_W, "woojungwon-foreign-languages-walk")
     OBJ_EXTRA.append({"k": "stair", "id": "woojungwon-foreign-languages-stair", "c": WOOJUNGWON_STAIR,
                       "w": WOOJUNGWON_STAIR_W,
-                      "source": "KHU panorama 4733 and university barrier-free map; estimated position and dimensions"})
+                      "source": "street view of July 2026; position and size estimated"})
+    for name, f in FLIGHTS.items():
+        OBJ_EXTRA.append({"k": "flights", "id": name, **f, "source": "street view of July 2026; position and size estimated"})
+    OBJ_EXTRA.append({"k": "rock_steps", "id": "student-union-rocks", **ROCK_TERRACE, "source": "street view of July 2026; position and size estimated"})
+    add_fill(m(Polygon(FORECOURT["ring"])).difference(halls["way/474085535"]), "concrete", "student-union-forecourt")
     # ---- roads, paths, steps ----
     for f in roads:
         p = f["properties"]
@@ -527,6 +622,10 @@ def main():
         hw_ = p["highway"]
         if f["geometry"]["type"] == "Polygon":
             add_fill(g, "paving", p["id"]); continue
+        if hw_ in ("steps", "footway", "path", "pedestrian"):      # the modelled library stairs and square replace these
+            g = g.difference(m(Polygon(plaza_layout.ring(plaza_layout.rect(-3, 150, -44, 47)))))
+            if g.is_empty:
+                continue
         if p["id"] == OBSERVATORY_PATH:
             add_line(g, "road_paving", 3.3, OBSERVATORY_PATH)
             continue
@@ -538,6 +637,11 @@ def main():
                 continue
             if hw_ in ("tertiary", "secondary", "primary", "unclassified", "residential"):
                 add_line(ln, "centre_yellow", 0.15)
+            elif p["id"] in NO_SIDEWALK:                # yellow lines along both edges, none in the middle (street view, 2020)
+                for off in (0.45 - w / 2, w / 2 - 0.45):
+                    cl = ln.offset_curve(off)
+                    if not cl.is_empty:
+                        add_line(cl, "centre_yellow", 0.13)
             elif hw_ == "service" and w >= 6 and p["id"] != GATE_CONNECTOR and p.get("service") != "parking_aisle" and p.get("oneway") != "yes":
                 for off in (-0.14, 0.14):          # double yellow centre line (campus road photos)
                     cl = ln.offset_curve(off)
@@ -560,7 +664,7 @@ def main():
     from shapely.ops import unary_union as _uu
     from dem import load as _load
     dtm, dsm = _load(raw=True)
-    B = read_json(WEB_DATA / "buildings.geojson")["features"]
+    B = read_json(MODEL_DATA / "buildings.geojson")["features"]
     blocked = _uu([m(shape(f["geometry"])).buffer(6) for f in B if f["properties"]["in_campus"]] +
                   [m(shape(f["geometry"])) for f in land if f["properties"]["in_campus"] and f["properties"]["class"] in ("sport", "parking", "plaza", "water")])
     x0, y0, x1, y1 = clip_m.bounds
@@ -594,7 +698,7 @@ def main():
     # hide the plaza and flowerbeds inside it), so make them disjoint: every fill minus all higher-priority fills.
     prio = {"forest": 0, "grass": 1, "plaza": 2, "brick": 2, "paving": 3, "parking": 3, "dirt": 4, "turf": 4, "court_surround": 4,
             "terrace": 4.2, "sand": 4.3, "field": 4.4, "turf2": 4.5, "garden": 5.45, "court_out": 6, "tennis_runoff": 6, "court_in": 7, "tennis_hard": 7, "court_bb": 7, "court_bbg": 7, "court_key": 7.5, "water": 8,
-            "path": 5.2, "gravel": 5.3, "sidewalk": 5.35, "kerb": 5.36, "paving": 5.4, "asphalt": 5.5, "concrete": 5.55, "asphalt_red": 5.6, "steps": 5.7,
+            "path": 5.2, "gravel": 5.3, "sidewalk": 5.35, "kerb": 5.36, "paving": 5.4, "asphalt": 5.5, "concrete": 5.55, "asphalt_red": 5.6, "steps": 5.7, "plaza_stone": 5.82, "plaza_band": 5.84, "lawn": 5.9, "bed": 5.92, "clay": 6, "clay_in": 7,
             "tread": 9, "line_dark": 9.1, "line_yellow": 9.2, "line_white": 9.3}
     fills.sort(key=lambda e: -prio.get(e["k"], 2))
     taken, disjoint = None, []
@@ -609,6 +713,7 @@ def main():
                 disjoint.append({**e, "c": [coords(dq.exterior)] + [coords(r) for r in dq.interiors]})
     fills[:] = sorted(disjoint, key=lambda e: prio.get(e["k"], 2))
     objects = ground_objects(land) + OBJ_EXTRA + pin_landmarks(roads)
+    write_json(WEB_DATA / "steps.json", next(o for o in objects if o["k"] == "stands"), compact=True)      # what people stand on (web/js/curbs.js)
     from terrain_mods import write_surface
     write_surface(terrain["base"], details)
     write_json(WEB_DATA / "ground.json", {
@@ -625,13 +730,17 @@ def _lines(g):
     return [g] if g.geom_type == "LineString" else [x for x in getattr(g, "geoms", []) if x.geom_type == "LineString"]
 
 
+# only a kerb and grass beside these roads (street views): the two theatre roads
+NO_SIDEWALK = {"way/326869074", "way/9000000001"}
+
+
 def sidewalks_and_crossings(roads, land, clip_m):
     """Sidewalks on both sides of campus through-roads (OSM maps almost none), skipped where a mapped
     footway already runs alongside; clipped off buildings, pitches, water and parking. Zebra crossings at
     OSM highway=crossing nodes. Illustrative layout on OSM centre lines (widths estimated)."""
     import json as _json
     from shapely.ops import unary_union as _uu
-    B = read_json(WEB_DATA / "buildings.geojson")["features"]
+    B = read_json(MODEL_DATA / "buildings.geojson")["features"]
     walk_ways, walk_lines, drive, drive_polys = [], [], [], []
     for f in roads:
         p = f["properties"]
@@ -650,7 +759,8 @@ def sidewalks_and_crossings(roads, land, clip_m):
             drive_polys.append(g.buffer(p["width_m"] / 2, cap_style=2))
     walk_u = _uu(walk_ways).buffer(3.5) if walk_ways else None
     blocked = _uu([m(shape(f["geometry"])).buffer(0.3) for f in B if f["properties"]["in_campus"]] +
-                  [m(shape(f["geometry"])) for f in land if f["properties"]["in_campus"] and f["properties"]["class"] in ("sport", "water", "parking")])
+                  [m(shape(f["geometry"])) for f in land if f["properties"]["in_campus"] and f["properties"]["class"] in ("sport", "water", "parking")] +
+                  [m(site.degrees(site.works()))])
     roads_u = _uu(drive_polys)
     n_sw = 0
     for p, g in drive:
@@ -664,22 +774,27 @@ def sidewalks_and_crossings(roads, land, clip_m):
                 continue
             for side in (-1, 1):
                 edge = ln.offset_curve(side * (w / 2 + KERB_W / 2))
-                mid = ln.offset_curve(side * (w / 2 + KERB_W + SIDEWALK_W / 2))
+                verge = street_objects.VERGE if p["id"] == street_objects.MAIN_ROAD else 0
+                mid = ln.offset_curve(side * (w / 2 + KERB_W + verge + SIDEWALK_W / 2))
                 if edge.is_empty or mid.is_empty:
                     continue
-                if walk_u is not None and mid.intersection(walk_u).length > 0.4 * mid.length:
+                if not verge and walk_u is not None and mid.intersection(walk_u).length > 0.4 * mid.length:
                     continue                                  # a mapped footway already runs along this side
                 sw = mid.buffer(SIDEWALK_W / 2, cap_style=2, join_style=2).difference(blocked).difference(roads_u)
                 if sw.area < 5:
                     continue
-                add_fill(sw, "sidewalk", p["id"])
+                if p["id"] not in NO_SIDEWALK:
+                    add_fill(sw, "sidewalk", p["id"])
+                if verge:                                     # lawn strip with clipped shrubs between the road and the railing
+                    strip = ln.offset_curve(side * (w / 2 + KERB_W + verge / 2)).buffer(verge / 2, cap_style=2).difference(blocked).difference(roads_u.buffer(0.3))
+                    add_fill(strip.difference(m(Polygon(GATE_GROUND)).buffer(0.5)), "lawn", p["id"])
                 kerb = edge.difference(blocked).difference(others)
                 if not kerb.is_empty:   # draped strip: 3D kerbs floated where rendered terrain differs from the DTM
                     add_fill(kerb.buffer(KERB_W / 2, cap_style=2, join_style=2), "kerb", p["id"])
                 n_sw += 1
     # zebra crossings: OSM highway=crossing nodes + every point where a mapped footway/path crosses a campus
     # road (OSM has no crossing nodes inside the campus; the photos show zebras at these walk/road junctions)
-    raw = _json.load(open(WEB_DATA.parent.parent / "data" / "raw" / "osm_overpass.json", encoding="utf-8"))["elements"]
+    raw = read_osm()["elements"]
     xpts = [m(Point(el["lon"], el["lat"])) for el in raw if el["type"] == "node" and el.get("tags", {}).get("highway") == "crossing"]
     for wl in walk_lines:
         for p, g in drive:
@@ -692,6 +807,8 @@ def sidewalks_and_crossings(roads, land, clip_m):
         if all(q.distance(u) > 6 for u in uniq):
             uniq.append(q)
     n_x = 0
+    uniq.append(m(Point(127.08 + 308.6 / MX, 37.2424 - 240 / MY)))          # at the stair up to the Electronics building (street view, July 2026)
+    uniq += [m(Point(127.07846, la)) for la in (37.247140, 37.247098)]      # double crossing inside the main gate (street view, June 2026)
     for pt in uniq:
         cands = [(ln.distance(pt), p, ln) for p, g in drive for ln in _lines(g)]
         best = min(cands, key=lambda q: q[0], default=None)
@@ -719,7 +836,7 @@ def sidewalks_and_crossings(roads, land, clip_m):
 FOUNTAIN_SPECS = {
     # 03 르네상스공원: round granite basin, blue-tiled pool, ring of jets, white obelisk inscribed 인간적인 인간사회
     # with a seated figure on the front of its pedestal (10 reference photos)
-    "way/764320697": {"rim_h": 0.55, "rim_w": 0.55, "water": 0.35,
+    "way/764320697": {"rim_h": 0.62, "rim_w": 0.5, "water": 0.36,
                       "centre": {"type": "obelisk", "h": 5.0, "base": 1.25, "figure": "seated", "face_towards": "way/1385683781"},
                       "jets_ring": True, "name": "르네상스공원 분수 · Renaissance Park fountain"},
 }
@@ -754,7 +871,7 @@ def pin_landmarks(roads):
 def ground_objects(land):
     import json as _json
     from shapely.geometry import shape as _shape
-    raw = _json.load(open(WEB_DATA.parent.parent / "data" / "raw" / "osm_overpass.json", encoding="utf-8"))["elements"]
+    raw = read_osm()["elements"]
     clip = read_json(WEB_DATA / "campus_details.json")["clip"]
     clip_g = Polygon(clip["rings"][0])
     areas = {f["properties"]["id"]: _shape(f["geometry"]) for f in land if f["properties"]["id"] in HEDGED_AREAS}

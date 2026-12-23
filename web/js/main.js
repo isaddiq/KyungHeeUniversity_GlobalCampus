@@ -3,6 +3,9 @@ import { loadDem, createTerrainProvider, createTerrainMaterial } from "./terrain
 import { CampusLayers, loadJSON } from "./layers.js";
 import { loadBakedIndex } from "./baked.js";
 import { CameraController, MODES } from "./camera.js";
+import { Player } from "./actors.js";
+import { StageSong } from "./song.js";
+import { Sky } from "./sky.js";
 import { toEpsg5186, fmtLonLat } from "./geo.js";
 
 const Cesium = window.Cesium;
@@ -12,8 +15,8 @@ const setLoading = (t) => { $("#loadingText").textContent = t; };
 // stage marks for scripts/bench.py (performance.getEntriesByType("mark"))
 const mark = (n) => { try { performance.mark(n); } catch { /* old browsers */ } };
 const DATA = "data";
-// Light mode (default) opens fast: no shadows or MSAA, coarser terrain tiles, no vegetation until it is
-// switched on. "Full detail" in the toolbar stores the choice and reloads.
+// Light mode (default) opens fast: no shadows or MSAA, coarser terrain tiles, simpler trees at a distance.
+// "Full detail" in the toolbar stores the choice and reloads.
 const LIGHT = (() => { try { return localStorage.getItem("detail") !== "full"; } catch { return true; } })();
 
 async function main() {
@@ -22,7 +25,7 @@ async function main() {
   Cesium.Ion.defaultAccessToken = "";
   mark("khu:start");
 
-  setLoading("Loading FABDEM terrain grid…");
+  setLoading("Loading the campus ground…");
   // web/data/baked (scripts/bake_models.py): pre-built campus geometry + a slim copy of campus_details.json.
   // Without it (or with ?procedural=1) the models are generated in the browser from the full details.
   const bakedP = loadBakedIndex(`${DATA}/baked`);
@@ -64,8 +67,7 @@ async function main() {
   scene.preUpdate.addEventListener(() => {
     const L = window.__layers;
     const loading = !globe.tilesLoaded || document.body.dataset.ready !== "1" ||
-      (L && [...(L.buildingPrimitives ?? []), ...(L.landcoverPrimitives ?? []), ...(L.roadPrimitives ?? []), ...L.groundObjectPrimitives,
-        ...L.cherryPrimitives].some((p) => p && !p.ready));
+      (L && [...(L.buildingPrimitives ?? []), ...L.groundObjectPrimitives].some((p) => p && !p.ready));
     if (loading || window.cam?.isFree?.() || window.cam?.keys?.size) scene.requestRender();
   });
   for (const ev of ["input", "change", "click", "keydown", "pointerdown", "pointerup", "wheel"]) {
@@ -94,11 +96,14 @@ async function main() {
     inverse: true,
   });
   globe.showSkirts = false;
-  scene.skyBox.show = false;
+  // blue sky and clouds (sky.js), drawn in the place of the star box
+  const sky = scene.skyBox = new Sky(viewer, `${DATA}/sky`, CONFIG.campusCenter);
+  sky.moving = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.sky = sky;
   scene.skyAtmosphere.show = false;
   scene.sun.show = false;
   scene.moon.show = false;
-  scene.backgroundColor = Cesium.Color.TRANSPARENT; // CSS sky gradient shows around the cut terrain
+  scene.backgroundColor = Cesium.Color.TRANSPARENT; // the CSS gradient shows until the sky is ready
   addDioramaSides(viewer, dem, details.clip.rings);
   scene.postProcessStages.fxaa.enabled = isMobile;
   if (viewer.shadowMap) {
@@ -112,6 +117,14 @@ async function main() {
   // ---------------- imagery ----------------
   const layersColl = viewer.imageryLayers;
   let imageryLayer = null;
+  // the painted campus ground (scripts/build_ground_texture.py): plain image tiles instead of ~1,800 draped polygons
+  const gt = await loadJSON(`${DATA}/ground/tiles.json`).catch(() => null);
+  const groundLayer = gt && layersColl.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
+    url: `${DATA}/ground/{z}/{x}_{y}.webp?v=${gt.version}`, maximumLevel: gt.levels - 1, tileWidth: gt.tile_px, tileHeight: gt.tile_px,
+    rectangle: Cesium.Rectangle.fromDegrees(...gt.rectangle_deg), hasAlphaChannel: false,
+    tilingScheme: new Cesium.GeographicTilingScheme({ rectangle: Cesium.Rectangle.fromDegrees(...gt.rectangle_deg), numberOfLevelZeroTilesX: 1, numberOfLevelZeroTilesY: 1 }),
+    credit: "Ground painted from OpenStreetMap outlines and campus photographs",
+  }));
   let vworldKey = CONFIG.vworldKey || safeGet("vworldKey") || "";
   function makeImagery(key) {
     const c = CONFIG.imagery[key];
@@ -123,9 +136,9 @@ async function main() {
   function setImagery(key) {
     if (imageryLayer) { layersColl.remove(imageryLayer, true); imageryLayer = null; }
     const rendered = key === "none";
-    globe.baseColor = Cesium.Color.fromCssColorString(rendered ? "#8d9b62" : "#5b6157");
-    if (window.__layers?.forestPrimitive) window.__layers.forestPrimitive.show = rendered;
-    if (window.__hill) window.__hill.alpha = rendered ? 0.62 : Number($("#hillshade").value);
+    globe.baseColor = Cesium.Color.fromCssColorString(rendered ? "#6f7a48" : "#5b6157");
+    if (groundLayer) groundLayer.show = rendered;
+    window.__layers?.curbsReady?.then((c) => { if (c) c.slabs = rendered; });
     const prov = key === "none" ? null : makeImagery(key);
     if (prov) { imageryLayer = layersColl.addImageryProvider(prov, 0); }
     $("#btnImagery").classList.toggle("on", !!prov);
@@ -145,13 +158,14 @@ async function main() {
   // Slope and hillshade are calculated on the same local grades as the terrain mesh.
   const ov = dem.meta.overlays;
   const rect = Cesium.Rectangle.fromDegrees(...ov.rectangle_deg);
-  const hillLayer = layersColl.addImageryProvider(await Cesium.SingleTileImageryProvider.fromUrl(`${DATA}/terrain/${ov.hillshade}`, { rectangle: rect, credit: "Hillshade from FABDEM V1-2 and estimated local grades" }));
-  hillLayer.alpha = 0.62;
-  window.__hill = hillLayer;
+  // hillshade: already painted into the ground tiles, so the overlay is fetched only when its slider is moved
+  let hillLayer = null, hillLoading = null;
+  const ensureHill = () => hillLoading ??= Cesium.SingleTileImageryProvider.fromUrl(`${DATA}/terrain/${ov.hillshade}`, { rectangle: rect, credit: "Hillshade of the corrected campus ground" })
+    .then((prov) => { hillLayer = layersColl.addImageryProvider(prov); hillLayer.alpha = Number($("#hillshade").value); scene.requestRender(); });
   // the 1.2 MB slope overlay is fetched only when the slope view is first chosen
   let slopeLayer = null, slopeLoading = null;
-  const ensureSlope = () => slopeLoading ??= Cesium.SingleTileImageryProvider.fromUrl(`${DATA}/terrain/${ov.slope}`, { rectangle: rect, credit: "Slope from FABDEM V1-2 and estimated local grades" })
-    .then((prov) => { slopeLayer = layersColl.addImageryProvider(prov); slopeLayer.alpha = 0.78; slopeLayer.show = state.viz === "slope"; layersColl.raiseToTop(hillLayer); });
+  const ensureSlope = () => slopeLoading ??= Cesium.SingleTileImageryProvider.fromUrl(`${DATA}/terrain/${ov.slope}`, { rectangle: rect, credit: "Slope of the corrected campus ground" })
+    .then((prov) => { slopeLayer = layersColl.addImageryProvider(prov); slopeLayer.alpha = 0.78; slopeLayer.show = state.viz === "slope"; if (hillLayer) layersColl.raiseToTop(hillLayer); });
 
   // elevation ramp + contours (GPU material on rendered terrain)
   const local = dem.statsInRect(fbx.west, fbx.south, fbx.east, fbx.north);
@@ -180,14 +194,14 @@ async function main() {
         <div>Orthometric height (EGM2008), feature area range</div>`;
     } else if (v === "slope") {
       L.innerHTML = `<div class="bar" style="background:linear-gradient(90deg,#1a9850 0%,#91cf60 11%,#d9ef8b 22%,#fee08b 33%,#fc8d59 44%,#d73027 67%,#78003c 100%)"></div>
-        <div class="ticks"><span>0°</span><span>10°</span><span>20°</span><span>30°</span><span>45°</span></div><div>Slope from the 1″ DTM and estimated local grades (Horn method).</div>`;
+        <div class="ticks"><span>0°</span><span>10°</span><span>20°</span><span>30°</span><span>45°</span></div><div>Slope of the corrected campus ground (Horn method, 2 m grid).</div>`;
     } else if (v === "contours") {
       L.innerHTML = `<div>Contours every ${$("#contourSel").value} m; every 5th line is thicker. They are computed per pixel on the rendered DTM surface (orthometric).</div>`;
     } else L.innerHTML = "";
   }
   $("#vizSel").onchange = (e) => applyViz(e.target.value);
   $("#contourSel").onchange = () => applyViz(state.viz);
-  $("#hillshade").oninput = (e) => { hillLayer.alpha = Number(e.target.value); };
+  $("#hillshade").oninput = (e) => { if (hillLayer) hillLayer.alpha = Number(e.target.value); else ensureHill(); };
   $("#wireframe").onchange = (e) => {
     try { globe._surface.tileProvider._debug.wireframe = e.target.checked; } catch { /* private API */ }
   };
@@ -217,12 +231,29 @@ async function main() {
 
   // ---------------- camera ----------------
   const home = { ...CONFIG.home, ...CONFIG.campusCenter };
+  // walking: building footprints stop the walker, the opening of the main gate does not
+  const player = new Player(viewer, dem, `${DATA}/actors`, {
+    blocked: (lon, lat) => !!layers.insideBuilding(lon, lat) || !!layers.actors?.solid(lon, lat), clamp: (lon, lat) => cam.clampToBounds(lon, lat, -3),
+    obstacle: (lon, lat) => !!layers.life?.hit(lon, lat) || !!layers.trees?.trunkAt(lon, lat),        // what stops the car
+    onDrive: (driving) => {
+      document.body.classList.toggle("driving", driving);
+      $("#driveHud").classList.toggle("hidden", !driving);
+      $("#hint").textContent = cam.status();
+      if (layers.life) layers.life.driver = driving ? () => { const [x, y] = layers.life.local(player.lon, player.lat); return { x, y, h: player.car.h, v: player.car.v }; } : null;
+    } });
+  setInterval(() => { if (player.driving) $("#speed").textContent = player.car.kmh; }, 120);
+  window.player = player;
+  let wasWalking = false, onWalk = null;
   const cam = new CameraController(viewer, dem, layers, home, (mode, hint) => {
     document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
     $("#hint").textContent = hint;
-    $("#touchpad").classList.toggle("hidden", !(isTouch && ["walk", "fly", "follow"].includes(mode)));
-    $("#touchpad").dataset.mode = mode;
-  }, { bounds: fbx, walkStart: gateWalkStart(layers.details) });
+    $("#touchpad").classList.toggle("hidden", !(isTouch && ["fly", "follow"].includes(mode)));
+    const walking = mode === "walk";
+    document.body.classList.toggle("walking", walking);
+    if (walking !== wasWalking) { wasWalking = walking; onWalk?.(walking); }
+    $("#walkhud").classList.toggle("hidden", !walking);
+    $("#stick").classList.toggle("hidden", !(walking && isTouch));
+  }, { bounds: fbx, walkStart: gateWalkStart(layers.details), player });
   window.cam = cam;
   // on-screen movement pad (touch devices)
   document.querySelectorAll("#touchpad [data-key]").forEach((b) => {
@@ -230,16 +261,33 @@ async function main() {
     b.addEventListener("pointerdown", (e) => { e.preventDefault(); cam.keys.add(k); b.setPointerCapture?.(e.pointerId); });
     for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => cam.keys.delete(k));
   });
-  $("#walkCampus").onclick = () => {
-    if (cam.mode === "walk") cam.setMode("orbit");
-    const c = viewer.camera.positionCartographic;
-    viewer.camera.setView({ destination: Cesium.Cartesian3.fromRadians(c.longitude, c.latitude, c.height + 1000) });
-    cam.setMode("walk");
+  $("#walkCampus").onclick = $("#btnWalk").onclick = () => cam.setMode("walk");
+  // walk HUD: action buttons, view, joystick
+  document.querySelectorAll("#walkActions [data-act]").forEach((b) => { b.onclick = () => { player.act(b.dataset.act); b.blur(); }; });
+  $("#walkView").onclick = (e) => { cam.walkKey("KeyV"); e.currentTarget.blur(); };
+  for (const [id, key] of [["walkCar", "KeyE"], ["driveOut", "KeyE"], ["driveStyle", "KeyC"]]) $(`#${id}`).onclick = (e) => { cam.walkKey(key); e.currentTarget.blur(); };
+  for (const [id, key] of [["driveBrake", "Space"], ["driveBoost", "ShiftLeft"]]) {              // held down
+    const b = $(`#${id}`);
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); cam.keys.add(key); b.setPointerCapture?.(e.pointerId); });
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, () => cam.keys.delete(key));
+  }
+  $("#walkExit").onclick = () => cam.setMode("orbit");
+  const stick = $("#stick"), knob = stick.firstElementChild;
+  const steer = (e) => {
+    const r = stick.getBoundingClientRect(), R = r.width / 2 - 14;
+    let x = (e.clientX - r.left - r.width / 2) / R, y = -(e.clientY - r.top - r.height / 2) / R;
+    const l = Math.hypot(x, y);
+    if (l > 1) { x /= l; y /= l; }
+    cam.stick = l < 0.12 ? { x: 0, y: 0 } : { x, y };
+    knob.style.transform = `translate(${x * R}px, ${-y * R}px)`;
   };
+  stick.addEventListener("pointerdown", (e) => { e.preventDefault(); stick.setPointerCapture(e.pointerId); steer(e); });
+  stick.addEventListener("pointermove", (e) => { if (stick.hasPointerCapture(e.pointerId)) steer(e); });
+  for (const ev of ["pointerup", "pointercancel"]) stick.addEventListener(ev, () => { cam.stick = { x: 0, y: 0 }; knob.style.transform = ""; });
   const seg = $("#modeSeg");
   for (const [k, label] of Object.entries(MODES)) {
     const b = document.createElement("button");
-    b.dataset.mode = k; b.textContent = label.replace("First-person walk", "Walk").replace("Terrain-following", "Follow").replace("Fly-through", "Fly");
+    b.dataset.mode = k; b.textContent = label.replace("Terrain-following", "Follow").replace("Fly-through", "Fly").replace("Pan / zoom", "Pan");
     b.title = label;
     b.onclick = () => cam.setMode(k);
     seg.appendChild(b);
@@ -273,30 +321,34 @@ async function main() {
 
   // ---------------- layer toggles ----------------
   const layerMap = {
-    buildings: () => layers.buildingPrimitives, labels: () => [layers.labels], roads: () => layers.roadPrimitives,
-    landcover: () => layers.landcoverPrimitives, trees: () => [layers.treePrimitive], cherries: () => layers.cherryPrimitives,
+    buildings: () => layers.buildingPrimitives, labels: () => [layers.labels], ground: () => [groundLayer], objects: () => layers.groundObjectPrimitives,
+    trees: () => [], cherries: () => [], life: () => [], motion: () => [], actors: () => [],
     boundary: () => [layers.boundaryPrimitive],
     pois: () => [layers.pois],
   };
   function setLayer(name, on) {
-    if (name === "trees" && on) layers.loadTrees();
+    if (name === "trees" || name === "cherries") layers.showTrees(name === "cherries", on);
+    if (name === "life" || name === "motion") layers.lifeReady?.then((l) => { if (l) { l[name === "life" ? "show" : "moving"] = on; viewer.scene.requestRender(); } });
+    if (name === "motion") { sky.moving = on; if (layers.water) layers.water.moving = on; if (layers.actors) layers.actors.moving = on; }
+    if (name === "actors" && layers.actors) { layers.actors.show = on; viewer.scene.requestRender(); }
     for (const p of layerMap[name]()) if (p) p.show = on;
     const cb = document.querySelector(`[data-layer="${name}"]`);
     if (cb) cb.checked = on;
-    if (name === "buildings") $("#btnBuildings").classList.toggle("on", on);
   }
   document.querySelectorAll("[data-layer]").forEach((cb) => { cb.onchange = () => setLayer(cb.dataset.layer, cb.checked); });
-  // start with the 3D only: labels, icons and the boundary line are off until switched on in Layers;
-  // light mode also leaves vegetation off (built on demand)
-  if (LIGHT) document.querySelector('[data-layer="trees"]').checked = false;
+  layers.loadTrees({ full: !LIGHT });
+  layers.loadLife();
+  // start with the 3D only: labels, icons and the boundary line are off until switched on in Layers
   document.querySelectorAll("[data-layer]").forEach((cb) => { if (!cb.checked) setLayer(cb.dataset.layer, false); });
-  if (!LIGHT) layers.loadTrees();
   const qb = $("#btnDetail");
   qb.classList.toggle("on", !LIGHT);
   qb.onclick = () => { safeSet("detail", LIGHT ? "full" : "light"); location.reload(); };
   $("#colorSel").onchange = (e) => { layers.setBuildingColorMode(e.target.value); $("#colorLegend").classList.toggle("hidden", e.target.value !== "status"); };
 
   // ---------------- bottom bar ----------------
+  onWalk = (walking) => {
+    layers.lifeReady?.then((l) => { if (!l) return; l.walker = walking ? () => l.local(player.lon, player.lat) : null; if (walking) l.clear(player.lon, player.lat); });
+  };
   $("#btnReset").onclick = () => cam.flyHome();
   // Export GLB: every item is its own named node (glb_export.js); the module loads only when used
   $("#btnExportGlb").onclick = async () => {
@@ -323,7 +375,6 @@ async function main() {
       btn.disabled = false;
     }
   };
-  $("#btnBuildings").onclick = () => setLayer("buildings", !layers.buildingPrimitives[0].show);
   $("#btnImagery").onclick = () => {
     const next = state.imagery === "none" ? state.lastImagery : "none";
     sel.value = next; setImagery(next);
@@ -337,11 +388,14 @@ async function main() {
   $("#btnFullscreen").onclick = () => {
     if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.();
   };
-  $("#toggleLeft").onclick = () => $("#left").classList.toggle("collapsed");
-  if (isMobile) $("#left").classList.add("collapsed");
+  // the section panel is closed until a section is chosen; choosing the open section closes it again
+  const left = $("#left");
+  $("#toggleLeft").onclick = () => left.classList.add("collapsed");
   document.querySelectorAll(".tab").forEach((t) => t.onclick = () => {
-    $("#right").classList.add("hidden");   // details sit over the section content: a tab click returns to it
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+    if (!left.classList.contains("collapsed") && t.classList.contains("active")) { left.classList.add("collapsed"); return; }
+    left.classList.remove("collapsed");
+    if (innerWidth <= 760) $("#right").classList.add("hidden");
+    document.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", x === t); });
     document.querySelectorAll(".tabpane").forEach((p) => p.classList.toggle("active", p.id === `tab-${t.dataset.tab}`));
   });
 
@@ -354,7 +408,7 @@ async function main() {
     ["Buildings", `${cs.buildings_in_campus} university buildings`],
     ["Official map", `${cs.official_matched}/${cs.official_building_entries} buildings matched`],
     ["Elevation", `${cs.elevation.min.toFixed(0)}–${cs.elevation.max.toFixed(0)} m (relief ${cs.elevation.relief.toFixed(0)} m)`],
-    ["Terrain", `FABDEM V1-2 · 1″ (${dem.meta.spacing_m.x.toFixed(1)} × ${dem.meta.spacing_m.y.toFixed(1)} m) with estimated local grades`],
+    ["Terrain", `FABDEM V1-2 refitted to a ${dem.meta.spacing_m.x.toFixed(0)} m grid; levels estimated from photos and site knowledge`],
     ["OSM data", esc(summary.osm_timestamp?.slice(0, 10))],
   ], true);
 
@@ -380,7 +434,7 @@ async function main() {
     }).join("");
     ul.querySelectorAll("li").forEach((li) => li.onclick = () => selectBuilding(li.dataset.id, true));
   }
-  $("#search").oninput = () => { $("#right").classList.add("hidden"); renderList(); };
+  $("#search").oninput = renderList;
   $("#search").onkeydown = (e) => { if (e.key === "Enter") { const f = $("#buildingList li"); if (f) selectBuilding(f.dataset.id, true); } };
   renderList();
 
@@ -426,7 +480,7 @@ async function main() {
       <div class="sec">Elevation (orthometric, EGM2008)</div>
       ${kv([
         ["Ground min / max", `${p.ground_min_m.toFixed(1)} / ${p.ground_max_m.toFixed(1)} m`],
-        ["Ground slope span", `${(p.ground_max_m - p.ground_min_m).toFixed(1)} m across footprint`],
+        ["Ground slope span", `${(p.ground_max_m - p.ground_min_m).toFixed(1)} m under the building`],
         ["Roof top (est.)", `${(p.ground_min_m + p.height_m).toFixed(1)} m`],
         ["Geoid N", `${N.toFixed(2)} m (ellipsoidal = H + N)`],
       ], true)}
@@ -435,7 +489,7 @@ async function main() {
         ["Footprint", esc(p.footprint_source)],
         ["Height source", esc(p.height_source)],
         ["Confidence", esc(p.height_confidence)],
-        ["Ground", p.ground_adjusted ? "FABDEM V1-2 with an estimated site grade" : "FABDEM V1-2 sampled across the footprint"],
+        ["Ground", "level platform cut into the corrected ground (estimated)"],
       ], true)}
       <div class="actions">
         <button id="dFocus">Focus</button><button id="dWalk">Walk here</button>
@@ -448,8 +502,7 @@ async function main() {
       const off = rec.sphere.radius + 12;
       const lat2 = Cesium.Math.toDegrees(s.latitude) - off / 110950;
       const lon2 = Cesium.Math.toDegrees(s.longitude);
-      cam.setMode("walk");
-      viewer.camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(lon2, lat2, dem.heightEllipsoid(lon2, lat2) + 1.7), orientation: { heading: 0, pitch: 0.05, roll: 0 }, duration: 1.5 });
+      cam.setMode("walk", { lon: lon2, lat: lat2, heading: 0 });
     };
     $("#dCopy").onclick = () => navigator.clipboard?.writeText(`${lat.toFixed(7)}, ${lon.toFixed(7)}`);
   }
@@ -461,13 +514,20 @@ async function main() {
     const c = Cesium.Cartographic.fromCartesian(cart);
     const lon = Cesium.Math.toDegrees(c.longitude), lat = Cesium.Math.toDegrees(c.latitude);
     const H = dem.heightOrtho(lon, lat), N = dem.geoidN(lon, lat), tm = toEpsg5186(lon, lat);
-    const adjusted = Math.abs(H - dem.heightOrtho(lon, lat, false)) > 0.01;
-    showGeneric("Terrain point", [
+    const rows = (extra = []) => [...extra,
       ["WGS84", fmtLonLat(lon, lat)], ["EPSG:5186", `E ${tm.x.toFixed(2)} · N ${tm.y.toFixed(2)}`],
       ["Ground height", `${H.toFixed(2)} m (EGM2008)`], ["Ellipsoidal", `${(H + N).toFixed(2)} m (WGS84)`],
-      ["Source", adjusted ? "Estimated local grade from FABDEM V1-2 and site references" :
-        dem.contains(lon, lat) ? "FABDEM V1-2, bilinear (±2–5 m typical)" : "Outside the DEM window (faded)"],
-    ]);
+      ["Source", "Corrected campus ground: FABDEM V1-2 with building and tree residue removed, levels estimated (typically ±2 m)"],
+    ];
+    showGeneric("Ground", rows());
+    const token = (showPoint.token = {});
+    layers.surfaceAt(lon, lat).then((s) => {
+      if (!s || showPoint.token !== token || $("#details h2")?.textContent !== "Ground") return;
+      const name = { "peace-hall-forecourt": "Peace Hall forecourt", "main-gate-paving": "Main gate paving", "main-gate-street": "Deogyeong-daero", "woojungwon-foreign-languages-walk": "Woojungwon to Foreign Languages walk" }[s.id];
+      const osm = /^(way|relation)\/\d+$/.test(s.id ?? "");
+      showGeneric(name ?? s.kind.replace(/_/g, " "), rows([["Surface", osm ? `<a href="https://www.openstreetmap.org/${s.id}" target="_blank" rel="noopener">OSM ${s.id}</a>; markings are standard layouts <span class='badge estimated'>illustrative</span>`
+        : "estimated outline from campus photographs"]]));
+    });
   }
   $("#closeRight").onclick = () => { $("#right").classList.add("hidden"); layers.highlight(null); renderList(); history.replaceState(null, "", location.pathname); };
 
@@ -485,28 +545,15 @@ async function main() {
         ...(p.height ? [["Height", `${p.height} m <span class="badge documented">documented</span>`], ["Height source", esc(p.source)]] : [["Source", esc(p.source)]]),
         ["Ground (DTM)", `${p.ground.toFixed(1)} m`], ["Form", "modelled from photographs <span class='badge estimated'>illustrative</span>"]]);
     }
-    if (id?.kind === "ground") {
-      const p = id.props;
-      const photoSurface = {
-        "main-gate-paving": "Main gate paving", "main-gate-street": "Deogyeong-daero",
-        "woojungwon-foreign-languages-walk": "Woojungwon to Foreign Languages walk",
-      }[p.id];
-      if (photoSurface) {
-        return showGeneric(photoSurface, [["Source", "Estimated outline from campus photos and aerial imagery"]]);
-      }
-      return showGeneric(p.kind.replace("_", " "), [["OSM", p.id ? `<a href="https://www.openstreetmap.org/${p.id}" target="_blank" rel="noopener">${p.id}</a>` : "–"],
-        ...(p.width ? [["Width", `${p.width} m`]] : []), ["Note", "surface on OSM geometry; markings are standard layouts fitted to the outline <span class='badge estimated'>illustrative</span>"]]);
-    }
+    if (id?.kind === "animal") return showGeneric(id.props.name, [["Where", id.props.says], ["Form", "added for fun, not part of the survey <span class='badge estimated'>illustrative</span>"]]);
     if (id?.kind === "poi") {
       const p = id.props;
       return showGeneric(p.name || p.kind.replace("_", " "), [["Kind", p.kind], ["OSM", `<a href="https://www.openstreetmap.org/${p.id}" target="_blank" rel="noopener">${p.id}</a>`],
         ["DTM height", `${p.dtm_m} m`], ...(p.ele_osm ? [["OSM ele tag", `${p.ele_osm} m (Δ ${(p.dtm_m - p.ele_osm).toFixed(1)} m)`]] : [])]);
     }
-    if (id?.kind === "landcover" || id?.kind === "road" || id?.kind === "boundary") {
+    if (id?.kind === "boundary") {
       const p = id.props;
-      if (id.kind === "road") return showGeneric(p.name || p.highway, [["Class", p.highway], ["Width", `${p.width_m} m · ${esc(p.width_status)}`], ["Surface", p.surface || "–"], ["Length", p.length_m ? `${p.length_m} m` : "area"], ["OSM", p.id]]);
-      if (id.kind === "boundary") return showGeneric(p.name_ko, [["Area", `${(p.area_m2 / 1e4).toFixed(2)} ha`], ["Perimeter", `${p.perimeter_m} m`], ["Source", esc(p.source)]]);
-      return showGeneric(p.name || p.official_name_ko || p.class, [["Class", p.class], ["OSM tag", p.osm_tag], ["Area", `${p.area_m2.toLocaleString()} m²`], ["Official map no.", p.official_no ?? "–"], ["OSM", p.id]]);
+      return showGeneric(p.name_ko, [["Area", `${(p.area_m2 / 1e4).toFixed(2)} ha`], ["Perimeter", `${p.perimeter_m} m`], ["Source", esc(p.source)]]);
     }
     const cart = scene.pickPosition(e.position) || viewer.camera.pickEllipsoid(e.position);
     const ray = viewer.camera.getPickRay(e.position);
@@ -564,11 +611,14 @@ async function main() {
   $("#loading").classList.add("done");
   document.body.dataset.ready = "1";
   mark("khu:ready");
+  layers.addActors();
+  if (!$("[data-layer=actors]").checked) layers.actors.show = false;
+  window.song = new StageSong(layers.actors);
 }
 
 const isTouch = matchMedia("(pointer: coarse)").matches;
 
-/** Start the campus walk just outside the main gate, looking in through the opening. */
+/** Start the campus walk just inside the main gate, looking down the boulevard. */
 function gateWalkStart(details) {
   const g = details?.gate;
   if (!g) return null;
@@ -580,7 +630,7 @@ function gateWalkStart(details) {
   let pE = -ay, pN = ax;
   const toE = (127.0818 - g.center[0]) * mx, toN = (37.2427 - g.center[1]) * my;
   if (pE * toE + pN * toN < 0) { pE = -pE; pN = -pN; }
-  const back = 20;
+  const back = -7;
   return { lon: g.center[0] + (cE - pE * back) / mx, lat: g.center[1] + (cN - pN * back) / my, heading: Math.atan2(pE, pN) };
 }
 
@@ -624,13 +674,15 @@ function aboutHtml(s, dem) {
     <td>${esc(d.license)}</td><td>${esc(d.limitations)}</td></tr>`).join("");
   const checks = s.checks.map((c) => `<tr><td>${esc(c.name)}</td><td><span class="badge ${c.status === "pass" ? "verified" : "approx"}">${esc(c.status)}</span></td><td>${esc(c.detail)}</td></tr>`).join("");
   return `<h2>Data sources, accuracy &amp; limitations</h2>
-  <p>Geographic correctness comes first. Every feature in this scene comes from a real dataset listed below, and nothing is procedurally invented except vegetation instances, which are labelled as a visual approximation. The full machine-readable record for each feature is in <a href="data/accuracy_report.json" target="_blank">accuracy_report.json</a>, and the dataset provenance is in <a href="data/summary.json" target="_blank">summary.json</a>.</p>
+  <p>Geographic correctness comes first. Buildings, roads and land cover come from the datasets listed below. Trees, surface textures, street furniture, kerbs, people, vehicles and animals are illustrations placed from photographs and site knowledge; their exact positions and sizes are estimated. The full machine-readable record for each feature is in <a href="data/accuracy_report.json" target="_blank">accuracy_report.json</a>, and the dataset provenance is in <a href="data/summary.json" target="_blank">summary.json</a>.</p>
   <h3>Datasets</h3><table><tr><th>Dataset</th><th>Resolution / CRS</th><th>Date</th><th>Licence</th><th>Known limitations</th></tr>${ds}</table>
   <h3>Automated validation checks</h3><table><tr><th>Check</th><th>Status</th><th>Result</th></tr>${checks}</table>
   <h3>Coordinate handling</h3>
   <p>Horizontal: WGS84 geographic (EPSG:4326). The EPSG:5186 readouts use a Krüger-series Transverse Mercator implementation that was checked against PROJ to better than 0.01 mm. Vertical: the DEM heights are EGM2008 orthometric heights (EPSG:3855). Cesium needs WGS84 ellipsoidal heights, so the viewer adds the EGM2008 undulation N (${dem.meta.geoid.N_m.flat().reduce((a, b) => Math.min(a, b)).toFixed(2)}–${dem.meta.geoid.N_m.flat().reduce((a, b) => Math.max(a, b)).toFixed(2)} m across the terrain window), bilinearly interpolated from a PROJ-derived grid. Terrain, buildings, roads and imagery all use the same transformations.</p>
   <h3>What this model is not</h3>
-  <p>It is not survey-grade. The terrain resolution is about 30 m, so short retaining walls, stairs and building platforms cut into slopes are smoothed. Building masses are LOD1 extrusions with flat roofs. Most campus building heights are <b>estimated</b>, because neither OSM nor the official campus pages publish heights or floor counts for them. Documented values can be added in <code>scripts/height_overrides.json</code>, for example from the 건축물대장 building register, and the pipeline re-run. Imagery is streamed from third-party tile services under their own terms, and it may be misaligned with OSM footprints by a few metres.</p>`;
+  <p>It is not survey-grade. No surveyed campus elevation is openly available. The ground starts from 30 m satellite data (FABDEM), from which building and tree residue was removed; road grades, building platforms, the main-gate slope and the sports fields were then set from photographs and site knowledge, so levels can be off by a few metres. Building masses are LOD1 extrusions with flat roofs. Most campus building heights are <b>estimated</b>, because neither OSM nor the official campus pages publish heights or floor counts for them. Documented values can be added in <code>scripts/height_overrides.json</code>, for example from the 건축물대장 building register, and the pipeline re-run. Imagery is streamed from third-party tile services under their own terms, and it may be misaligned with OSM footprints by a few metres.</p>
+  <h3>Characters, motion and music</h3>
+  <p>All people are generic figures; none shows a real person. Walker, passers-by, goat and duck: Microsoft Rocketbox avatars, © 2020 Microsoft, MIT licence (<a href="data/actors/LICENSE-rocketbox.txt" target="_blank">text</a>). Dancers: made with MakeHuman (CC0). Cat: “<a href="https://sketchfab.com/3d-models/28d33c1592e14d8b895d36a1e0dfaa5d" target="_blank" rel="noopener">My Cat Modeled</a>” by lilyjoyhanna, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, textures reduced. The data used in this project was obtained from mocap.cs.cmu.edu; the database was created with funding from NSF EIA-0196217. The dance routine was written for this site and is not the artists’ choreography. The song, “KISS N TELL” by aespa, is not stored here: it plays from the official video (Disney’s channel) in YouTube’s player, as sound only, which loads when you come near the dancers. YouTube then receives your request under its own privacy terms.</p>`;
 }
 
 function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }

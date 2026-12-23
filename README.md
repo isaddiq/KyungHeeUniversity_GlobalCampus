@@ -8,8 +8,9 @@ An interactive, geographically referenced 3D reconstruction of **Kyung Hee Unive
 or API key is needed.
 
 **Priorities:** geographic correctness first, completeness second, visual realism third.
-Every geometric value in the scene comes from a real dataset, and every value that is estimated or
-stylised is labelled as such in the UI and in the machine-readable accuracy report.
+Footprints, roads and the base terrain come from real datasets. Local ground levels, building heights and
+façades are estimated from photographs and site knowledge, and are labelled as such in the UI and in the
+machine-readable accuracy report.
 
 ## Purpose: education and research
 
@@ -29,8 +30,7 @@ extend it, for example to:
   mapping, noise, and solar-panel potential on roofs.
 - **Navigate and engage:** virtual campus tours for new students and visitors, wayfinding, event and
   open-day maps, and AR/VR experiences built on the same geometry.
-- **Practise reconstruction:** photo-based 3D modelling (as documented in
-  [docs/MODEL_PROGRESS.md](docs/MODEL_PROGRESS.md)), photogrammetry or LiDAR comparison, and
+- **Practise reconstruction:** photo-based 3D modelling, photogrammetry or LiDAR comparison, and
   accuracy assessment against surveyed data.
 
 Use is **non-commercial**. The FABDEM terrain licence (CC BY-NC-SA 4.0) and the terms of the other data
@@ -48,7 +48,7 @@ for engineering, legal or safety decisions.
 
 ## Features
 
-- **Real terrain** streamed from a 466 KB static grid through `CustomHeightmapTerrainProvider`, in
+- **Real terrain** with local levels corrected from photographs, streamed from a small static 2 m grid through `CustomHeightmapTerrainProvider`, in
   realistic, elevation-coloured, slope, contour (1–20 m) and wireframe modes, plus hillshade. The scene
   is a **bounded diorama**: the globe is cut to the campus plus ~600 m, with earth-coloured side walls.
 - **Kyung Hee buildings** stand on their real OSM footprints and DTM ground. They carry coloured,
@@ -56,15 +56,25 @@ for engineering, legal or safety decisions.
   buildings get special models:
   - the **main gate (정문)**, an illustrative model on the footprint's real frame (59.2 × 5.5 m) with the
     11.3 m drive-through opening taken from the mapped footprint vertices;
-  - the **평화노천극장 amphitheatre**, with 41 seating terraces sliced from the real DTM slope;
+  - the **평화노천극장 amphitheatre**, a semicircle of granite seating, with one road to the rim and one to the stage;
   - the **천문대 observatory**, with a dome on its circular footprint.
     Surrounding buildings are plain LOD1 masses.
 - **Roads, footways, steps, parking, landcover and POIs** (OSM) are draped on the terrain. Vegetation
   instances are placed using OSM woods and a canopy-height model (Copernicus DSM − FABDEM). They are
   labelled as a visual approximation.
-- **Navigation**: orbit, pan/zoom, first-person **walk** (eye height 1.7 m above the DTM; building
-  footprints block you; *Walk the campus* starts outside the main gate), fly-through, terrain-following,
-  top-down, reset, and focus-on-building. The camera can never go below the terrain or leave the diorama.
+- **Walk** (big button in the dock): a third-person character starts at the main gate. `WASD` or arrows walk,
+  `Shift` runs, the mouse looks, `V` switches to first person, and jump, punch, kick, flying kick, backflip,
+  wave, bow and five dances have their own keys. Building footprints block you and vehicles brake for you.
+- **Drive**: press `E` (or *Drive a car*) while walking to get a car and cross the campus quickly. `C` changes the
+  car and `E` gets out.
+- **Campus life**: animated passers-by, the M5107 and 5100 buses, cars, a cat, a duck, a rabbit and a goat.
+  Four dancers inside the main gate dance to aespa's "KISS N TELL". The song starts
+  when you come near and gets quieter as you walk away. It is streamed from the official YouTube video, as
+  sound only, and the dance follows its clock. `M` switches it off.
+- **Kerbs and levels**: granite kerbs with dropped crossings, raised footpaths and edging stones; the stadium
+  with its concrete steps, balustrade, lower road and brick wall; the wide stair from Life Sciences to the
+  library and student union, and the railed stair in front of Electronics. Heights are estimated from photographs.
+- **Navigation**: orbit, pan/zoom, fly-through, terrain-following, top-down, reset, and focus-on-building. The camera can never go below the terrain or leave the diorama.
   Touch devices get an on-screen movement pad.
 - **Building information**: Korean/English names (where verified), official campus-map number, OSM id,
   WGS84 and EPSG:5186 coordinates, ground elevation, footprint area, height with its
@@ -118,6 +128,10 @@ python scripts/run_all.py --offline  # rebuild web/data from data/raw only
 python scripts/check_site.py         # optional: browser checks + screenshots (serve web/ on :8765 first)
 ```
 
+`data/model/` (git-ignored, written by `build_features.py`) holds the full building, road and landcover layers. The scripts need them, the website does not, so
+they are kept outside `web/`. `scripts/street_fixes.json` lists the few campus roads whose OpenStreetMap line was
+redrawn or added by hand from street-level photographs.
+
 ### Pre-baked geometry
 
 The campus building models and ground objects are generated once, offline, and the site downloads
@@ -141,9 +155,18 @@ browser instead (the original path, kept as a fallback). Details and measurement
 | OSM acquisition (campus relation + ~600 m buffer)                                                               | `fetch_osm.py`            | `data/raw/osm_overpass.json`                                                     |
 | DEM acquisition (FABDEM tile pulled out of the 640 MB zip with HTTP range requests; Copernicus GLO-30 from AWS) | `fetch_dem.py`            | `data/raw/*.tif`                                                                 |
 | Terrain grid, EGM2008 geoid grid (PROJ), slope + hillshade overlays                                             | `build_terrain.py`        | `web/data/terrain/`                                                              |
-| Buildings, roads, landcover, POIs, vegetation                                                                   | `build_features.py`       | `web/data/*.geojson`, `trees.bin`                                              |
+| Buildings, roads, landcover, POIs                                                                   | `build_features.py`       | `web/data/*.geojson`, `data/model/` |
 | Gate frame, amphitheatre terraces, observatory                                                                  | `build_campus_details.py` | `web/data/campus_details.json`                                                   |
+| Campus ground: building residue removed, roads graded, local levels from photographs                             | `campus_terrain.py`, `terrain_mods.py`, `stadium.py` | `web/data/terrain/` |
+| Ground surfaces, markings, street furniture                                                                     | `build_ground.py`, `street_objects.py`, `plaza_layout.py` | `web/data/ground.json`, `steps.json` |
+| Trees, people, buses and cars                                                                                   | `build_trees.py`, `build_life.py` | `web/data/trees.bin.gz`, `life.json` |
+| Painted ground tiles, kerbs, raised footpaths                                                                   | `build_ground_texture.py`, `build_curbs.py` | `web/data/ground/`, `curbs.bin.gz` |
 | Validation, provenance, accuracy report                                                                         | `validate.py`             | `web/data/summary.json`, `web/data/accuracy_report.json`, `docs/ACCURACY.md` |
+
+The characters and the sky are made separately, because they need Blender and extra downloads:
+`fetch_rocketbox.py`, `tools/rocketbox.py`, `tools/crowd_people.py`, `tools/slim_characters.py`,
+`tools/make_animals.py`, then `build_actors.py` (with the routine in `dance_routine.py`), `build_crowd.py`,
+`build_speaker.py` and `build_sky.py`.
 
 **Adding documented heights:** Most campus building heights are estimated from photographs or footprint
 size. Kyung Hee University publishes the floor counts for Woojungwon and Second Dormitory A and B.
@@ -160,6 +183,11 @@ Documented heights from the 건축물대장 building register or VWorld can be a
 | [KHU campus map list](https://www.khu.ac.kr/kor/user/contents/view.do?menuNo=200086)                    | Official building names and numbers (verification)   | © Kyung Hee University                                                                                                      |
 | EGM2008 via PROJ                                                                                       | Vertical datum conversion                            | Public domain                                                                                                                |
 | Esri World Imagery (default), EOX Sentinel-2 cloudless (CC BY-NC-SA), OSM tiles, VWorld (optional key) | Display texture only, streamed and not redistributed | Provider terms                                                                                                               |
+| [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | Walker, passers-by, goat, duck | MIT, © 2020 Microsoft (`web/data/actors/LICENSE-rocketbox.txt`) |
+| [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu/) | Walking, dancing and action clips | Free to use. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. |
+| [My Cat Modeled](https://sketchfab.com/3d-models/28d33c1592e14d8b895d36a1e0dfaa5d) by lilyjoyhanna | Cat | CC BY 4.0 (textures reduced) |
+| MakeHuman base meshes | The four dancers | CC0 |
+| [aespa, "KISS N TELL"](https://www.youtube.com/watch?v=P7b2BdGBzQs) | Song for the dancers | © the rights holders; streamed by YouTube's player near the dancers, not part of this repository |
 
 **VWorld:** you can paste a key in *Terrain → Imagery → VWorld* (it is stored only in your browser) or
 set `vworldKey` in `web/js/config.js`. VWorld keys are tied to a domain, so register

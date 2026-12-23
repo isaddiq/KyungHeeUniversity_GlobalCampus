@@ -3,7 +3,7 @@
 //
 // An "item" is one selectable/exportable object (a building, a landmark, a fountain, a hedge ...):
 //   { key, name, group, pick, patch?, kind?, mesh: { p, n, st, w, s, e, i } }   (Mesh layout from mesh.js)
-// Binary layout per group (every section 4-byte aligned; GitHub Pages gzips it in transit). Quantised and
+// Binary layout per group (every section 4-byte aligned; stored gzipped). Quantised and
 // delta-coded so that gzip finds the regularity of the procedural meshes (measured: positions 1240 -> ~720 kB,
 // indices 1073 -> ~30 kB gzipped for the buildings, against plain int16 / high-water codes):
 //   pos  Int16 planar (all x, all y, all z): per-item running deltas of the position relative to the item
@@ -16,6 +16,7 @@
 //   idx  per item Uint16 (Uint32 if a code does not fit): zigzag deltas of consecutive local indices
 //   tab  Float32 x8  the (wall, style) table
 export const BAKE_VERSION = 4;
+import { fetchGz } from "./terrain.js";
 const Cesium = window.Cesium;
 
 const align4 = (n) => (n + 3) & ~3;
@@ -139,7 +140,7 @@ export function encodeGroup(group, items) {
 export async function loadBakedGroup(dir, entry, signal) {
   const [manifest, buffer] = await Promise.all([
     fetch(`${dir}/${entry.manifest}`, { signal }).then((r) => { if (!r.ok) throw new Error(`${entry.manifest}: HTTP ${r.status}`); return r.json(); }),
-    fetch(`${dir}/${entry.bin}`, { signal }).then((r) => { if (!r.ok) throw new Error(`${entry.bin}: HTTP ${r.status}`); return r.arrayBuffer(); }),
+    fetchGz(`${dir}/${entry.bin}`, signal),
   ]);
   if (manifest.version !== BAKE_VERSION) throw new Error(`baked ${manifest.group}: version ${manifest.version}`);
   return decodeGroup(manifest, buffer);

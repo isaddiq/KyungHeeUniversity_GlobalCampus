@@ -1,0 +1,15 @@
+{
+  "_readme": "Alignments that differ from, or are missing in, OpenStreetMap. Read from aerial imagery and street views; positions are estimated to about 2-3 m. xy = metres east/north of 127.08 E, 37.2424 N.",
+  "ways": {
+    "way/326869074": {"xy": [[347,-366],[332,-365],[316,-370],[303,-379],[294,-390],[288,-402],[285,-413],[281,-428],[278,-444]],
+      "source": "road to the stage of the open-air theatre, redrawn from aerial imagery"},
+    "way/9000000001": {"xy": [[288,-402],[279,-409.5],[267,-420],[255,-430],[246,-438],[237.5,-447],[233,-457],[232,-466],[233.5,-477],[238,-489],[245,-500],[254,-508.5],[266,-515],[280,-518],[295,-517.5],[309,-513.5],[321,-506.5],[328,-500]],
+      "tags": {"highway": "service", "width": "6"}, "source": "steep road from the fork up to the rim of the open-air theatre and round behind the seats (street views of 2020 and 2024, aerial imagery)"},
+    "way/423471679": {"xy": [[-39,-90],[-24,-89],[15,-88],[40,-88],[50,-87.5]], "tags": {"service": "parking_aisle"},
+      "source": "forecourt of the student union ends at the wide stair (street view, July 2026)"},
+    "way/1581303809": {"xy": [[16,-116],[16,-107.4]],
+      "source": "ends at the rock terrace below the student union (street view, July 2026)"},
+    "way/9000000002": {"xy": [[67.5,-79.5],[72,-73],[78,-64],[78,-52],[68,-27],[62,15]],
+      "tags": {"highway": "service"}, "source": "car park road beside the International Business building, ends at the head of the wide stair (street view, July 2026)"}
+  }
+}

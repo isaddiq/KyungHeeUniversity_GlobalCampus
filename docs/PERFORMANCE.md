@@ -101,3 +101,8 @@ RESULTS_TABLE
   not use `KHR_parallel_shader_compile`, and splitting the facade shader would change how it looks, so it
   was left as it is.
 - Shadows, MSAA and the "light / full detail" switch work as before.
+
+## Update, December 2026
+
+- **Download on a phone** (own files, walk mode open): 9.8 MB, including the walker, the passers-by and the ground tiles in view.
+- The full building, road and landcover layers (1.5 MB) moved to `data/model/` and are no longer published.

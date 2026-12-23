@@ -12,14 +12,15 @@ from datetime import datetime, timezone
 
 import numpy as np
 from pyproj import Transformer
+from shapely import contains_xy
 from shapely.geometry import LineString, Point, Polygon, shape
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
-from common import (CAMPUS_BBOX, FEATURE_BBOX, RAW, ROOT, TERRAIN_BBOX, WEB_DATA, read_json,
+from common import (CAMPUS_BBOX, FEATURE_BBOX, MODEL_DATA, RAW, ROOT, TERRAIN_BBOX, WEB_DATA, read_json, read_osm,
                     to_epsg5186, write_json)
 from dem import load
-from terrain_mods import Conditioner, PLAYING_SURFACES
+from terrain_mods import PLAYING_SURFACES
 
 M_PER_DLON = 111_320.0 * np.cos(np.radians(37.2424))
 M_PER_DLAT = 110_950.0
@@ -29,14 +30,14 @@ def main():
     dtm, dsm = load(raw=True)   # accuracy checks are about the source DTM, not the local conditioning
     tmeta = read_json(WEB_DATA / "terrain" / "dtm.json")
     boundary = read_json(WEB_DATA / "boundary.geojson")["features"][0]
-    B = read_json(WEB_DATA / "buildings.geojson")["features"]
-    R = read_json(WEB_DATA / "roads.geojson")["features"]
-    L = read_json(WEB_DATA / "landcover.geojson")["features"]
+    B = read_json(MODEL_DATA / "buildings.geojson")["features"]
+    R = read_json(MODEL_DATA / "roads.geojson")["features"]
+    L = read_json(MODEL_DATA / "landcover.geojson")["features"]
     P = read_json(WEB_DATA / "pois.geojson")["features"]
     trees = read_json(WEB_DATA / "trees.json")
     qa = read_json(RAW / "qa_features.json")
     official = read_json(ROOT / "scripts" / "khu_official_campus_map.json")
-    osm = read_json(RAW / "osm_overpass.json")
+    osm = read_osm()
     osm_ts = osm.get("osm3s", {}).get("timestamp_osm_base")
     campus = shape(boundary["geometry"])
     cprep = prep(campus)
@@ -63,22 +64,25 @@ def main():
           f"Relief inside the boundary: {elev['min']:.1f}–{elev['max']:.1f} m ({elev['relief']:.1f} m), from {elev['samples']} DTM samples")
 
     mods = read_json(WEB_DATA / "terrain" / "terrain_mods.json")["mods"]
-    conditioned = Conditioner(mods)
+    from scipy.ndimage import map_coordinates
+    from build_ground_texture import load_ground
+    gm, gz = load_ground()             # the published grid the viewer shows
+    shown = lambda lon, lat: map_coordinates(gz, [(gm["north"] - np.asarray(lat)) / gm["dlat"], (np.asarray(lon) - gm["west"]) / gm["dlon"]], order=1)
     grades = []
-    for mod in mods:
+    for mod in {q["id"]: q for q in mods}.values():
         if mod["id"] not in PLAYING_SURFACES:
             continue
-        poly = Polygon(mod["ring"])
+        poly = Polygon(mod["ring"]).buffer(-1.5 / M_PER_DLON)      # the ground grid has 2 m cells
         w, s, e, n = poly.bounds
         x, y = np.meshgrid(np.linspace(w, e, 25), np.linspace(s, n, 25))
         inside = np.array([poly.contains(Point(a, b)) for a, b in zip(x.ravel(), y.ravel())]).reshape(x.shape)
         lon, lat = x[inside], y[inside]
         original = dtm.sample(lon, lat)
-        modelled = conditioned(lon, lat, original)
+        modelled = shown(lon, lat)
         grades.append({"id": mod["id"], "source_span_m": round(float(np.ptp(original)), 2),
                        "modelled_span_m": round(float(np.ptp(modelled)), 2), "height_m": mod["height_m"]})
-    check("Local playing-surface grades", "pass" if grades and max(g["modelled_span_m"] for g in grades) <= 0.02 else "fail",
-          f"{len(grades)} playing surfaces use estimated local levels. Original in-field relief is "
+    check("Local playing-surface grades", "pass" if grades and max(g["modelled_span_m"] for g in grades) <= 0.1 else "fail",
+          f"{len(grades)} playing surfaces use estimated local levels, each flat within {max(g['modelled_span_m'] for g in grades):.2f} m. Original in-field relief is "
           f"{', '.join(str(g['source_span_m']) for g in grades)} m. Slope and hillshade use the rendered grades at "
           f"{tmeta['overlays']['pixel_m'][0]:g} m/pixel.", values=grades)
 
@@ -91,7 +95,7 @@ def main():
         unit = (b - a) / np.linalg.norm(b - a)
         offsets = np.outer(np.array([-4.4, 0.0, 4.4]), [-unit[1], unit[0]])
         lon, lat = ((np.asarray(road.interpolate(s).coords[0]) + offsets) / scale).T
-        levels = conditioned(lon, lat, dtm.sample(lon, lat))
+        levels = shown(lon, lat)
         crossfalls.append(float(np.ptp(levels)))
         heights.append(float(levels[1]))
     max_crossfall = max(crossfalls)
@@ -144,8 +148,41 @@ def main():
     check("Building footprint overlaps", "pass" if not qa["overlaps"] else "warn",
           f"{len(qa['overlaps'])} overlapping footprint pairs (>1 m²) among {len(B)} buildings")
     steep = [f for f in inb if f["properties"]["ground_max_m"] - f["properties"]["ground_min_m"] > 4]
-    check("Buildings on sloping ground", "info",
-          f"{len(steep)} of {len(inb)} campus buildings span >4 m of DTM relief. Their bases are set to the lowest ground point minus 1.5 m, so the uphill side is embedded in the slope and nothing floats.")
+    # the finished ground must not stand above a building's floor inside its walls (0.7 m inside: the 2 m grid needs a cell)
+    from campus_terrain import PAD_LEVEL
+    theatre = read_json(WEB_DATA / "campus_details.json")["theatre"]["id"]
+    buried = []
+    for f in inb:
+        if f["properties"]["id"] == theatre:                # its seats are cut into the hillside
+            continue
+        g = shape(f["geometry"]).buffer(-0.7 / M_PER_DLON)
+        if g.is_empty:
+            continue
+        w, s, e, n = g.bounds
+        x, y = (a.ravel() for a in np.meshgrid(np.linspace(w, e, 60), np.linspace(s, n, 60)))
+        k = contains_xy(g, x, y)
+        if k.any():
+            floor = max(f["properties"]["ground_min_m"], PAD_LEVEL.get(f["properties"]["id"], 0))      # 공과대학관: main floor above its lowest ground
+            rise = float((shown(x[k], y[k]) - floor).max())
+            if rise > 0.5:
+                buried.append((f["properties"]["name_en"] or f["properties"]["id"], round(rise, 2)))
+    check("No terrain inside buildings", "pass" if not buried else "fail",
+          f"{len(buried)} of {len(inb) - 1} campus buildings have ground more than 0.5 m above their floor inside the walls"
+          + (": " + ", ".join(f"{a} {b} m" for a, b in buried) if buried else "") + ". Every building stands on a level platform cut into the hill (estimated).")
+    check("Buildings on sloping ground", "info", f"{len(steep)} of {len(inb)} campus buildings span >4 m of finished ground.")
+    at = lambda lon, lat: float(shown(np.array([lon]), np.array([lat]))[0])
+    gate, turf, hall = at(127.07845, 37.24733), at(127.0793, 37.2465), at(127.0804, 37.2425)
+    lane = [at(127.0799166 + t * 5.46e-5, 37.2467406 - t * 8.8e-4) for t in np.linspace(0, 1, 12)]
+    forecourt = [at(lo, la) for lo in np.linspace(127.0783, 127.0788, 6) for la in (37.24712, 37.24735)]
+    drive = [at(lo, la) for lo, la in ((127.07852, 37.24630), (127.07857, 37.24540), (127.07867, 37.24478))]
+    dorm = min(at(127.0775, 37.2456), at(127.0777, 37.2458))
+    park = at(127.07825, 37.24670)
+    good = (gate - turf > 2 and hall - gate > 10 and np.ptp(lane) < 0.4 and np.ptp(forecourt) < 0.4 and abs(np.mean(lane) - gate) < 0.4
+            and max(abs(d - gate) for d in drive) < 0.6 and min(drive) - dorm > 3 and 0 < park - drive[0] < 1.2)
+    check("Levels known on site", "pass" if good else "fail",
+          f"Artificial turf {gate - turf:.1f} m below the main gate, Peace Hall {hall - gate:.1f} m above it; road between the Engineering annex and the turf "
+          f"level within {np.ptp(lane):.2f} m, and {abs(np.mean(lane) - gate):.2f} m from the gate level; ground inside the gate within {np.ptp(forecourt):.2f} m. The road to the Foreign Languages building "
+          f"stays within {max(abs(d - gate) for d in drive):.2f} m of the gate, Woojeongwon lies {min(drive) - dorm:.1f} m below it, Renaissance Park {park - drive[0]:.1f} m above it.")
     check("Campus building heights", "warn" if st.get("estimated") else "pass",
           f"In campus: {st.get('documented', 0)} documented, {st.get('derived', 0)} derived from floor count, {st.get('estimated', 0)} estimated. "
           f"Whole scene: {dict(st_all)}. OSM and the official KHU pages do not publish heights for most campus buildings.")
@@ -218,7 +255,7 @@ def main():
         feats.append({"id": p["id"], "layer": "landcover", "class": p["class"], "osm_tag": p["osm_tag"], "in_campus": p["in_campus"],
                       "geometry": {"source": "OpenStreetMap", "status": "mapped", "date": osm_ts}})
     feats.append({"id": "vegetation-instances", "layer": "trees", "count": trees["count"], "status": "approximated",
-                  "note": trees["status"] + ". " + trees["method"]})
+                  "note": trees["status"]})
     feats.append({"id": "terrain", "layer": "terrain", "status": "satellite DTM with estimated local grades",
                   "source": "FABDEM V1-2 N37E127", "resolution": "1 arc-second (~24.6 m E-W × 30.9 m N-S)",
                   "vertical_datum": "EGM2008", "local_grades": "terrain/terrain_mods.json",

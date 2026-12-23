@@ -30,10 +30,10 @@
       "source": "Main roof estimated from the east elevation photographs at about 23.8 m above the parking deck (24.3 m above the footprint's lowest ground). Kyung Hee University's Institute of International Education documents seven storeys above ground and one basement."
     },
     "way/455725718": {
-      "height": 24.4,
+      "height": 20.2,
       "levels": 5,
       "status": "estimated",
-      "source": "Photo estimate for the main roof: five levels counted on the west facade and about 17.6 m above the car park, scaled from the 78.1 m OSM facade and adjusted to the lowest ground using FABDEM. The clock fins extend about 4.9 m above the roof."
+      "source": "Photo estimate for the main roof: five levels counted on the west facade and about 17.6 m above the car park, scaled from the 78.1 m OSM facade; the car park lies about 2.6 m above the road in front (the lowest ground). The clock fins extend about 4.9 m above the roof."
     },
     "way/585696507": {
       "height": 21.4,
@@ -48,10 +48,10 @@
       "source": "Three main levels and the setback attic visible on the west colonnade. Roof height scaled from the 54 m mapped entrance frontage and reference photographs."
     },
     "way/764320683": {
-      "height": 7.3,
-      "levels": 2,
+      "height": 12.6,
+      "levels": 4,
       "status": "estimated",
-      "source": "Two visible levels and stepped roof estimated from the campus gate-side aerial. Gyeonggi Labor Rights Center lists the standalone Emart24 at 41 Seogeunae-ro 15beon-gil."
+      "source": "Four floors above the Woojeongwon side in the street view of June 2026 (a banner names a cafe on the fourth); two show above the park."
     },
     "relation/6739964": {
       "height": 34.5,
@@ -80,10 +80,10 @@
       "source": "Roof height and visible levels estimated from the Global Hall entrance panorama and aerial views."
     },
     "way/474085535": {
-      "height": 14.4,
+      "height": 12.4,
       "levels": 3,
       "status": "estimated",
-      "source": "Three visible levels and the main roof height estimated from the plaza photographs. The central roof block projects above the main roof."
+      "source": "Main roof of the two tall storeys scaled from the front in the street view of July 2026; the stepped tower behind it reaches about 23 m."
     },
     "way/474085539": {
       "height": 13.6,
@@ -107,7 +107,7 @@
     "way/455728922": {"height":15.5,"levels":2,"status":"estimated","source":"Workshop service bays and clerestory levels from the entrance photos, with ridge roof from aerial imagery."},
     "way/474521123": {"height":13.2,"levels":3,"status":"estimated","source":"Two brick levels over a partly exposed basement, with the roof and entrance estimated from the Ceramics Hall photos."},
     "way/474521122": {"height":9.5,"levels":2,"status":"estimated","source":"Masonry base with rooftop greenhouses modelled from the horticulture photographs and aerial imagery."},
-    "way/474521121": {"height":20.6,"levels":4,"status":"estimated","source":"Four visible levels estimated from the cream-and-yellow masonry façades in the Life Sciences photographs."},
+    "way/474521121": {"height":15.4,"levels":4,"status":"estimated","source":"Four levels above the hilltop road, scaled from the entrance doors in the street views of July 2026."},
     "way/585696420": {"height":7.3,"levels":1,"status":"estimated","source":"Low Teaching Farm building, estimated from site photographs and its roof proportions in aerial imagery."},
     "way/778946313": {"height":6.6,"levels":1,"status":"estimated","source":"Single-level blue-roofed research building estimated from photographs and aerial imagery."},
     "way/801815069": {"height":8.8,"levels":2,"status":"estimated","source":"Two levels and glazed central entry counted from the Experimental Research site photos."},
@@ -128,7 +128,11 @@
     "way/474085536": {
       "height": 36.0,
       "status": "estimated",
-      "source": "estimated from photographs (2-storey colonnaded base + ~8-storey main block; corner towers ~41 m); not a documented value"
+      "source": "estimated from photographs (2-storey colonnaded base + ~8-storey main block; corner towers ~41 m); not a documented value",
+      "footprint": {
+        "ring": [[127.0838186, 37.241487], [127.0850102, 37.241487], [127.0850102, 37.2417114], [127.0848364, 37.2417114], [127.0848364, 37.2418187], [127.0847032, 37.2418187], [127.0847032, 37.2421161], [127.0841368, 37.2421161], [127.0841368, 37.2418187], [127.0839077, 37.2418187], [127.0839077, 37.2417114], [127.0838186, 37.2417114], [127.0838186, 37.241487]],
+        "source": "redrawn from the Esri aerial photograph: the OpenStreetMap outline (way/474085536) lies about 8 m too far east and reaches into the road in front"
+      }
     }
   }
 }

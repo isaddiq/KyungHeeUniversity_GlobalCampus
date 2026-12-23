@@ -2,8 +2,7 @@
 
 Inputs : data/raw/fabdem_v1-2_N37E127.tif   (bare-earth DTM, EGM2008)
          data/raw/copernicus_glo30_N37E127.tif (DSM, EGM2008, for cross-checks)
-Outputs: web/data/terrain/dtm.bin        uint16 grid, row 0 = north, PixelIsPoint (see dtm.json)
-         web/data/terrain/dtm.json       grid georeference, scale/offset, geoid grid, stats
+Outputs: web/data/terrain/dtm.json       geoid grid and source statistics (terrain_mods.py adds the published grid)
          web/data/terrain/slope.jpg      slope in degrees, colour-ramped (overlay)
          web/data/terrain/hillshade.png  multi-directional hillshade, alpha-encoded (overlay)
          data/raw/dsm_crop.npy, dtm_crop.npy (+ json) for later validation steps
@@ -162,7 +161,6 @@ def main():
     rng = dtm.max() - hmin
     scale = 0.01 if rng < 655 else 0.1  # cm precision when possible
     q = np.round((dtm - hmin) / scale).astype(np.uint16)
-    q.astype("<u2").tofile(out_dir / "dtm.bin")
     qerr = np.abs(q * scale + hmin - dtm).max()
 
     lat_c = (north + south) / 2

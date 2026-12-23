@@ -18,7 +18,7 @@ from shapely import set_precision
 from shapely.geometry import LineString, Point, Polygon, box, mapping, shape
 from shapely.ops import unary_union
 
-from common import RAW, WEB_DATA, read_json, to_epsg5186, write_json
+from common import MODEL_DATA, RAW, WEB_DATA, read_json, read_osm, to_epsg5186, write_json
 from dem import load
 
 GATE, AMPHI, OBS = "way/473963422", "way/474531805", "way/474521125"
@@ -30,9 +30,9 @@ MY = 110_950.0
 
 def main():
     dtm, _ = load()
-    osm_els = read_json(RAW / "osm_overpass.json")["elements"]
-    B = {f["properties"]["id"]: f for f in read_json(WEB_DATA / "buildings.geojson")["features"]}
-    R = read_json(WEB_DATA / "roads.geojson")["features"]
+    osm_els = read_osm()["elements"]
+    B = {f["properties"]["id"]: f for f in read_json(MODEL_DATA / "buildings.geojson")["features"]}
+    R = read_json(MODEL_DATA / "roads.geojson")["features"]
     out = {"note": "Derived from OSM footprints + FABDEM; used only for stylised detail geometry."}
 
     # ---------------- gate ----------------
@@ -123,7 +123,7 @@ def main():
     out["observatory"] = {"id": OBS, "center": [round(oc.x, 7), round(oc.y, 7)], "footprint_radius_m": round(r, 2)}
     # ---------------- library: facade facing 사색의 광장, portico recess inside the footprint ----------------
     from shapely.geometry import Polygon as P2
-    L_ = [f for f in read_json(WEB_DATA / "landcover.geojson")["features"] if f["properties"]["id"] == PLAZA]
+    L_ = [f for f in read_json(MODEL_DATA / "landcover.geojson")["features"] if f["properties"]["id"] == PLAZA]
     lib = shape(B[LIB]["geometry"])
     lc = lib.centroid
     to_l = lambda x, y: ((x - lc.x) * MX, (y - lc.y) * MY)
@@ -161,7 +161,7 @@ def main():
     mass = libm.difference(portico.buffer(0.01, join_style=2))
     mass = max(mass.geoms, key=lambda g: g.area) if mass.geom_type == "MultiPolygon" else mass
     fg = [float(dtm.sample(*to_g(*q(s_, -2.0)))) for s_ in np.linspace(0, flen, 12)]
-    foot = [float(dtm.sample(*to_g(*q(s_, -10.0)))) for s_ in np.linspace(flen * 0.3, flen * 0.7, 6)]
+    foot = [float(dtm.sample(*to_g(*q(s_, -14.5)))) for s_ in np.linspace(flen * 0.3, flen * 0.7, 6)]
     out["library"] = {
         "id": LIB, "origin": [round(lc.x, 7), round(lc.y, 7)],
         "facade_p0_m": [round(a0[0], 3), round(a0[1], 3)], "facade_dir": [round(d[0], 6), round(d[1], 6)],
@@ -203,33 +203,17 @@ def main():
     tg = lambda e, n: (tcx + e / MX, tcy + n / MY)
     thm = Polygon([tl(x, y) for x, y in th.exterior.coords])
     pond = Polygon([(p_["lon"], p_["lat"]) for p_ in pond_el["geometry"]]) if pond_el else None
-    pe, pn = tl(pond.centroid.x, pond.centroid.y) if pond else (1.0, 0.0)
-    pl = math.hypot(pe, pn)
-    ue, un = pe / pl, pn / pl                                  # stage -> pond direction
-    # orchestra centre: 16 m inside the footprint edge on the pond side
-    far = LineString([(0, 0), (ue * 300, un * 300)]).intersection(thm.exterior)
-    bp = far if far.geom_type == "Point" else min(far.geoms, key=lambda g_: g_.distance(Point(ue * 300, un * 300)))
-    bd = math.hypot(bp.x, bp.y)
-    Oe, On = ue * (bd - 16.0), un * (bd - 16.0)
-    # cavea radius limited by the footprint over the seating span (+-100 deg around the uphill axis)
-    dists = []
-    for k in range(41):
-        a = math.radians(-100 + 5 * k)
-        de = -ue * math.cos(a) - un * math.sin(a) * -1
-        dn = -un * math.cos(a) + ue * math.sin(a) * -1
-        ray = LineString([(Oe, On), (Oe + de * 300, On + dn * 300)])
-        hit = ray.intersection(thm.exterior)
-        pts_ = [hit] if hit.geom_type == "Point" else list(getattr(hit, "geoms", []))
-        if pts_:
-            dists.append(min(math.hypot(q_.x - Oe, q_.y - On) for q_ in pts_))
-    Rmax = float(np.clip(np.percentile(dists, 40), 30, 60)) if dists else 40.0
+    from campus_terrain import SEATS_AXIS, SEATS_HALF, SEATS_R0, SEATS_R1, STAGE
+    ue, un = -math.cos(math.radians(SEATS_AXIS)), -math.sin(math.radians(SEATS_AXIS))      # stage -> pond direction
+    Oe, On = tl(127.08 + STAGE[0] / MX, LAT_C + STAGE[1] / MY)
+    Rmax = SEATS_R1
     zO = float(dtm.sample(*tg(Oe, On)))
-    R0, tread = 14.5, 0.85
+    R0, tread = SEATS_R0, 0.85
     radii = np.arange(R0, Rmax, tread)
     ringmax = []
     for r_ in radii:
         zz = []
-        for a in np.linspace(-1.6, 1.6, 17):
+        for a in np.radians(np.linspace(-SEATS_HALF + 4, SEATS_HALF - 4, 17)):
             de = -ue * math.cos(a) + un * math.sin(a)
             dn = -un * math.cos(a) - ue * math.sin(a)
             zz.append(float(dtm.sample(*tg(Oe + de * r_, On + dn * r_))))
@@ -237,11 +221,11 @@ def main():
     pz = [float(dtm.sample(x, y)) for x, y in pond.exterior.coords] if pond else [zO - 4]
     out["theatre"] = {
         "id": AMPHI, "origin": [round(tg(Oe, On)[0], 7), round(tg(Oe, On)[1], 7)],
-        "to_pond_en": [round(ue, 6), round(un, 6)], "R0_m": R0, "Rmax_m": round(Rmax, 2), "tread_m": tread,
+        "to_pond_en": [round(ue, 6), round(un, 6)], "R0_m": R0, "Rmax_m": round(Rmax, 2), "tread_m": tread, "half_deg": SEATS_HALF,
         "orchestra_ground_m": round(zO, 2), "ring_dtm_max_rel_m": [round(v, 2) for v in ringmax],
         "pond": {"id": POND, "coords": [[round(x, 7), round(y, 7)] for x, y in pond.exterior.coords] if pond else [],
                  "ground_min_m": round(min(pz), 2), "ground_mean_m": round(float(np.mean(pz)), 2)},
-        "method": "stage axis = direction from the theatre footprint towards the OSM pond (natural=water); seat rows rise with the real DTM and never sit below it; outer radius limited by the OSM footprint",
+        "method": "stage centre, axis, opening angle and radii read from aerial imagery; seat rows rise with the campus ground up to the road round the rim (estimated)",
     }
 
     # ---------------- 선승관 (photos supplied as "Peace Hall"): D-shaped brick arcade hall + clock tower ----------------
@@ -298,27 +282,15 @@ def main():
         "method": "footprint = OSM way/585696506 (D-shaped); arcade facade, inset metal upper storey and clock tower from user-supplied photographs; grand arches on the projecting entrance block; clock tower in the re-entrant notch beside it nearest a drivable road (position confirmed by the user)",
     }
 
-    # ---------------- 예술·디자인대학관: front = footprint side facing the nearest parking lot / road ----------------
+    # ---------------- 예술·디자인대학관: front = south side of the footprint ----------------
     AD = "way/474085536"
     adg = shape(B[AD]["geometry"])
     acx, acy = adg.centroid.x, adg.centroid.y
     al = lambda x, y: ((x - acx) * MX, (y - acy) * MY)
     adm = Polygon([al(x, y) for x, y in adg.exterior.coords])
     rr_ = list(adm.minimum_rotated_rectangle.exterior.coords)
-    LC = read_json(WEB_DATA / "landcover.geojson")["features"]
-    targets = [Polygon([al(x, y) for x, y in f_["geometry"]["coordinates"][0]]) for f_ in LC
-               if f_["properties"]["class"] == "parking" and f_["properties"]["in_campus"]]
-    targets += [LineString([al(x, y) for x, y in f_["geometry"]["coordinates"]]) for f_ in R
-                if f_["geometry"]["type"] == "LineString" and f_["properties"]["highway"] in ("service", "tertiary", "residential")]
-    tu = unary_union(targets)
-    best = None
-    for k in range(4):
-        a_, b_ = rr_[k], rr_[k + 1]
-        mid = ((a_[0] + b_[0]) / 2, (a_[1] + b_[1]) / 2)
-        dd = tu.distance(Point(mid))
-        if best is None or dd < best[0]:
-            best = (dd, a_, b_)
-    _, fa, fb = best
+    # the portico faces south, across the road to the car park (photographs)
+    fa, fb = min(((rr_[k], rr_[k + 1]) for k in range(4)), key=lambda e: e[0][1] + e[1][1])
     flen_ = math.dist(fa, fb)
     fdir = ((fb[0] - fa[0]) / flen_, (fb[1] - fa[1]) / flen_)
     fout = (fdir[1], -fdir[0])
@@ -333,7 +305,7 @@ def main():
         "front_p0_m": [round(fa[0], 3), round(fa[1], 3)], "front_dir": [round(fdir[0], 6), round(fdir[1], 6)],
         "front_out": [round(fout[0], 6), round(fout[1], 6)], "front_len_m": round(flen_, 2), "depth_m": round(depth_, 2),
         "front_ground_m": [round(min(zz), 2), round(max(zz), 2)],
-        "method": "front = side of the footprint's minimum rotated rectangle nearest a parking lot / road (OSM); massing from user-supplied photographs",
+        "method": "front = south side of the footprint (photographs); massing from user-supplied photographs",
     }
 
     # ---------------- photo-based building models (rendered generically by buildPhotoModel in khu_landmarks.js) ----------------
@@ -377,6 +349,8 @@ FOREIGN_LANGUAGES_WINDOWS = 26
 ELECTRONICS_BRICK = 27
 WOOJUNGWON_WINDOWS, WOOJUNGWON_GLASS = 28, 29
 DORM_WINDOWS = 30
+GRID, SLITS = 37, 38
+BRICK = lambda color: [27, 3.4, 4, color, 0, 1.0]        # brick courses without windows
 
 
 class Site:
@@ -687,6 +661,20 @@ def m_engineering(S):
     stroke((c, clock_z), (c - 0.27, clock_z + 0.12), 0.052, -0.64, frame)
     box_at(c - 6.7, c + 6.7, 6.8, 14.1, facade_height - 0.62, facade_height + 1.32, wall)
 
+    # One blue-walled entrance with a flat steel canopy on the inner side of each wing, where the drives start to climb
+    # (street views of July 2026)
+    for s0, s1, t, wing in ((-11.1, -7.4, -34.0, -1), (82.5, 89.1, -38.0, 1)):
+        z = S.ground(*plan((s0 + s1) / 2, t - 1.5)) - grade
+        mid = (s0 + s1) / 2
+        box_at(s0 + 0.02, s1 - 0.02, t - 0.05, t + 0.1, z - 1.0, z + 3.1, "#2f62a3")
+        end = s0 if wing < 0 else s1
+        box_at(min(end, end - wing * 0.05), max(end, end - wing * 0.05), t - 5.5, t, z - 1.2, z + 3.1, "#2f62a3")       # blue return along the drive
+        box_at(mid - 1.35, mid + 1.35, t - 0.1, t + 0.05, z, z + 2.45, glass)
+        for k in range(5):
+            r = mid - 1.35 + k * 0.675
+            box_at(r - 0.03, r + 0.03, t - 0.15, t - 0.09, z, z + 2.45, frame)
+        box_at(mid - 1.8, mid + 1.8, t - 2.3, t, z + 2.72, z + 2.92, "#8f9496", bottom=True)
+        box_at(s0, s1, t - 3.2, t, z - 0.8, z + 0.08, "#b9aca0")
     return {
         "masses": masses, "prims": prims, "top_m": round(grade + fin_top, 2), "floors": 5,
         "name_en": "College of Engineering", "front_bearing": round(front["bearing"], 1),
@@ -716,9 +704,8 @@ def m_engineering_annex(S):
 
     Two glazed floors under a broad roof terrace face the turf. The roof edge is a fluted white fascia that
     thins towards both ends. Clusters of three slim columns carry it, a planted stair drops from the north
-    balcony, and a floor-3 pavilion stands on the north end of the roof. Behind, a raised stone court
-    (inspired by the Jongmyo woldae) meets floor 2. A sunken garden in it lights the ground floor, and
-    broad steps rise to the old entrance. Levels: ground floor and court from planned_buildings.json.
+    balcony, and a floor-3 pavilion stands on the north end of the roof. The raised court planned behind it is left out: today a
+    car park with sloped drives lies there (user, photographs). Levels from planned_buildings.json.
     """
     pb = PLANNED[S.id]
     front = S.face(268)
@@ -854,40 +841,6 @@ def m_engineering_annex(S):
     for s in np.arange(3.6, 21.5, 2.4):
         box(s - 0.06, s + 0.06, 4.75, 5.0, r, r + 4.1, white)
 
-    # ---- raised court (woldae) behind, with a sunken garden against the annex ----------------------
-    gs0, gs1, gt0, gt1 = 36.0, 54.0, 26.0, 34.0
-    box(gs0, gs1, gt0, gt1, g0 - 0.3, g0, "#6f8f4c", 21)
-    for k in range(9):
-        shrub(gs0 + 1.5 + (k * 7.3) % 15.0, gt0 + 1.2 + (k * 2.9) % 5.6, g0 + 0.25, 0.75 + 0.1 * (k % 3))
-    tree(45.0, 30.0, g0, 5.5)
-    for s0, s1, t0, t1 in ((gs0, gs1, gt1 - 0.3, gt1), (gs0 - 0.3, gs0, gt0, gt1), (gs1, gs1 + 0.3, gt0, gt1)):
-        box(s0, s1, t0, t1, g0 - 0.3, p + 0.05, "#d8d6cf")
-        box(s0, s1, t0, t1, p + 0.05, p + 1.1, rail, GLASS, fh=1.05, bw=1.6)
-    for s in (39.0, 45.0, 51.0):                           # light frames over the garden
-        box(s - 0.13, s + 0.13, gt1 - 0.3, gt1 - 0.04, p, p + 3.3, white)
-        box(s - 0.12, s + 0.12, gt0, gt1 - 0.04, p + 3.05, p + 3.3, white, bottom=True)
-    box(gs0, gs1, gt1 - 0.32, gt1 - 0.02, p + 3.05, p + 3.3, white, bottom=True)
-    for k, (s, t) in enumerate(((4, 31), (12, 36), (20, 31), (28, 36.5), (60, 31), (66, 36), (58, 37.5), (8, 37.5))):
-        if k % 2:                                          # granite benches and planted beds as in the renderings
-            box(s - 1.3, s + 1.3, t - 0.35, t + 0.35, p - 0.1, p + 0.45, "#cfccc4")
-        else:
-            box(s - 1.6, s + 1.6, t - 0.8, t + 0.8, p - 0.1, p + 0.4, "#cfccc4")
-            for ds in (-0.9, 0.0, 0.9):
-                shrub(s + ds, t, p + 0.5, 0.55, "#d9708a" if ds == 0 else "#62873f")
-    # broad steps from the court up to the existing entrance level, following the ground in 4 m pieces
-    for s0 in np.arange(-6.0, L + 6.0, 4.0):
-        top = S.ground(*plan(s0 + 2.0, 43.3))
-        if top - p < 0.15:
-            continue
-        n = math.ceil((top - p) / 0.17)
-        for k in range(n):
-            box(s0, s0 + 4.0, 39.5 + 3.5 * k / n, 43.0, p - 0.4, p + (top - p) * (k + 1) / n, "#bdb9b0")
-    # low granite parapet where the court stands above the side ramps
-    for s0, s1 in ((-4.0, 0.7), (L - 0.7, L + 4.0)):
-        box(s0, s1, 25.7, 26.0, p - 1.5, p + 0.5, "#cfccc4")
-    for s in (-4.0, L + 4.0):
-        box(s - 0.15, s + 0.15, 26.0, 39.5, p - 1.5, p + 0.5, "#cfccc4")
-
     # ---- forecourt trees in front of the glass ---------------------------------------------------
     for s in (1.0, 15.0, 47.0, 59.0):
         tree(s, -4.6, g0, 6.2)
@@ -895,27 +848,18 @@ def m_engineering_annex(S):
     def fill(poly, kind):
         return {"kind": kind, "rings": site_rings(S, poly)}
 
-    def level(poly, z, ramp, why):
-        return {"type": "level", "ring": site_rings(S, poly)[0], "height_m": round(S.gmin + z, 2), "ramp_m": ramp,
-                "status": "estimated", "source": why}
-
-    garden = band(gs0, gs1, gt0, gt1)
-    court = band(-4.0, L + 4.0, 26.0, 39.5).difference(garden)
+    # levels come from terrain_mods.py: annex site, two sloped drives, car park in front of 공과대학관
     return {
         "masses": masses, "prims": prims, "top_m": round(r + 5.75, 2), "floors": 3,
         "front_bearing": round(front["bearing"], 1), "focus_heading": round((front["bearing"] + 150) % 360, 1),
         "focus_pitch": -18,
-        "pavement": [fill(band(-15.0, L + 15.0, -12.0, 26.0), "paving"), fill(band(-15.0, -4.0, 26.0, 43.0), "paving"),
-                     fill(band(L + 4.0, L + 15.0, 26.0, 43.0), "paving"), fill(court, "plaza"), fill(garden, "garden")],
-        "terrain_mods": [
-            level(band(-6.0, L + 6.0, -8.0, 26.0), g0, 3.0, "annex forecourt at the ground-floor level of the renderings"),
-            level(band(-4.0, L + 4.0, 26.0, 43.0), p, 0.6, "raised court at floor-2 level behind the annex (renderings)"),
-            level(garden, g0, 0.3, "sunken garden at ground-floor level (renderings)"),
-        ],
+        "pavement": [fill(band(-1.2, L + 1.2, -9.0, 27.0), "paving"),
+                     fill(band(-13.3, -1.2, -9.0, 28.5), "asphalt"), fill(band(L + 1.2, L + 7.2, -9.0, 28.5), "asphalt"),
+                     fill(band(-13.3, L + 7.2, 28.5, 47.5), "parking"), fill(band(-13.3, L + 7.2, 47.5, 51.5), "paving")],
         "name_en": pb["name_en"],
         "appearance": ("under construction (completion planned Dec 2027), modelled from the official renderings: two glazed "
                        "floors under a roof terrace with a fluted white fascia, triple slim columns, planted balcony stair, "
-                       "timber-clad floor-3 pavilion, raised stone court with a sunken garden and broad steps to the 1984 building"),
+                       "timber-clad floor-3 pavilion; sloped drives at both ends lead to the car park in front of the 1984 building"),
     }
 
 
@@ -1134,7 +1078,7 @@ def m_electronics(S):
     ax, ay = F["ax"]
     e0, n0 = F["off"]
     length, center = F["len"], F["len"] / 2
-    brick, roof, annex = "#b0a08a", "#a3a59c", "#ccc8bb"
+    brick, roof, granite = "#bbb5aa", "#a3a59c", "#b9aea7"
     concrete, stone, metal = "#b3b1a9", "#a4a29b", "#555c5c"
     glass, frame = "#3f6069", "#39464a"
 
@@ -1161,21 +1105,48 @@ def m_electronics(S):
         pts = list(poly.exterior.coords)
         original_edge = S.poly.boundary.buffer(0.018)
         court_edge = court.boundary.buffer(0.018)
-        return [[ELECTRONICS_BRICK if any(edge.covers(LineString([a, b]))
-                                        for edge in (original_edge, court_edge)) else PLAIN,
-                 3.38, length / 19 if math.dist(a, b) > length - 0.1 else 4.1, brick]
-                for a, b in zip(pts, pts[1:])]
+        out = []
+        for a, b in zip(pts, pts[1:]):
+            open_side = any(edge.covers(LineString([a, b])) for edge in (original_edge, court_edge))
+            t = [(p[0] - e0) * -ay + (p[1] - n0) * ax for p in (a, b)]
+            s = [(p[0] - e0) * ax + (p[1] - n0) * ay for p in (a, b)]
+            if open_side and min(s) > length - 1.5 and max(t) < 14.2:             # blank end wall towards the west wing
+                out.append(BRICK(brick))
+            else:
+                out.append([ELECTRONICS_BRICK if open_side else PLAIN, 3.38, length / 19 if math.dist(a, b) > length - 0.1 else 4.1, brick])
+        return out
 
-    masses = mass(older, -1.3, S.H - 0.95, brick, roof, ELECTRONICS_BRICK,
+    ring = []
+    pts = list(older.exterior.coords)
+    for a, b in zip(pts, pts[1:]):                                                # split the west wall where the blank part ends
+        ring.append(a)
+        sa, sb = ((p[0] - e0) * ax + (p[1] - n0) * ay for p in (a, b))
+        ta, tb = ((p[0] - e0) * -ay + (p[1] - n0) * ax for p in (a, b))
+        if min(sa, sb) > length - 1.5 and (ta - 13.6) * (tb - 13.6) < 0:
+            u = (13.6 - ta) / (tb - ta)
+            ring.append((a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u))
+    older_split = Polygon(ring, [r.coords for r in older.interiors])
+    masses = mass(older_split, -1.3, S.H - 0.95, brick, roof, ELECTRONICS_BRICK,
                   fh=3.38, bw=4.1, floor0=landing, parapet=0.32, edge_sty=main_styles)
-    annex_sections = [
-        (newer.intersection(set_precision(band(-10, 90, -2, 71.7), 0.001)), 16.45),
-        (newer.intersection(set_precision(band(-10, 90, 71.7, 85), 0.001)), 17.8),
-        (newer.intersection(set_precision(band(-10, 90, 85, 110), 0.001)), 18.6),
-    ]
-    for section, height in annex_sections:
-        masses += mass(section, -1.3, height, annex, "#a7aaa3", MODERN,
-                       fh=3.25, bw=4.6, floor0=court_grade + 1.55, parapet=0.45)
+    # tall rear block on the theatre road: stone panels, a window grid, a recessed glazed bay, one corner on legs, a floating roof
+    back = 0.35                                                                   # ground on that side
+    storey, slab_top = 3.55, back + 0.7 + 7 * 3.55 + 0.6
+    s_east, s_west, t_north, t_south = 11.0, 60.2, 69.4, 83.2
+    leg, bay0, bay1 = 24.4, 24.4, 31.6                                            # corner on legs | glazed recess | long part
+    block = lambda s0, s1, t0, t1: band(s0, s1, t0, t1)
+    tower = dict(fh=storey, bw=3.4, floor0=back + 0.7, parapet=0.7)
+    masses += mass(block(bay1, s_west, t_north, t_south), -1.3, slab_top, granite, "#a9a7a2", GRID, **tower)
+    masses += mass(block(s_east, leg, t_north, t_south), back + 0.7 + storey, slab_top, granite, "#a9a7a2", GRID, **tower)
+    masses += mass(block(bay0 - 0.01, bay1 + 0.01, t_north, t_south - 2.2), -1.3, slab_top - 0.3, granite, "#a9a7a2", GRID, **tower)
+    masses += mass(block(s_east + 3.4, leg, t_north, t_south - 3.6), -1.3, back + 0.75 + storey, "#5d4a45", "#a9a7a2", PLAIN, parapet=0)
+    low = newer.difference(block(s_east - 0.1, s_west + 0.1, t_north - 0.1, t_south + 2))
+    masses += mass(low.intersection(band(-10, 60.3, 40, 82.6)), -1.3, 8.3, granite, "#9aa088", GRID, fh=3.55, bw=3.4, floor0=back + 0.7, parapet=0.5)
+    masses += mass(low.intersection(band(60.2, 100, 40, 82.6)), -1.3, 11.6, granite, "#a7a39c", GRID, fh=3.55, bw=3.4, floor0=back + 0.7, parapet=0.5)
+    masses += mass(low.intersection(band(60.2, 100, 82.5, 120)), -1.3, 12.2, "#cfc4bb", "#b9b6b0", 5, parapet=0.4)
+    # low west wing, joined by a bridge over the passage to the back (street view, July 2026)
+    w0, w1, wt0, wt1 = length + 4.2, length + 24.6, 3.0, 21.6
+    masses += mass(band(w0, w1, wt0, wt1), -1.6, main_grade + 8.8, brick, "#b1ada4", ELECTRONICS_BRICK, parapet=0.35,
+                   edge_sty=lambda poly: [BRICK(brick)] * (len(poly.exterior.coords) - 1))
 
     prims = []
 
@@ -1187,17 +1158,90 @@ def m_electronics(S):
                       "t_": t, "z": round(z, 2), "r": r, "sz": squash,
                       "jit": 0.1, "col": col})
 
+    # west wing: a row of narrow windows upstairs, two wide ones below, the brick bridge and the ramp through the passage
+    for k in range(8):
+        s = w0 + 1.3 + k * 2.42
+        add_box(s, s + 1.15, wt0 - 0.05, wt0 + 0.1, main_grade + 4.7, main_grade + 6.9, "#54646a", sty=GLASS)
+        for z in (main_grade + 4.68, main_grade + 5.75, main_grade + 6.84):
+            add_box(s - 0.05, s + 1.2, wt0 - 0.1, wt0 + 0.05, z, z + 0.08, "#3a3a38")
+        for q in (s - 0.05, s + 1.12):
+            add_box(q, q + 0.08, wt0 - 0.1, wt0 + 0.05, main_grade + 4.68, main_grade + 6.92, "#3a3a38")
+    for s in (w0 + 3.0, w0 + 11.5):
+        add_box(s, s + 5.2, wt0 - 0.06, wt0 + 0.1, main_grade + 1.5, main_grade + 3.1, "#5b6a6c", sty=GLASS)
+        for q in np.linspace(s, s + 5.2, 5):
+            add_box(q - 0.04, q + 0.04, wt0 - 0.1, wt0 + 0.05, main_grade + 1.5, main_grade + 3.1, "#3a3a38")
+    clay = "#a27657"
+    add_box(length - 0.1, w0 + 0.1, 13.4, 17.2, main_grade + 3.5, main_grade + 8.0, clay, bottom=True)
+    add_box(length + 0.2, w0 - 0.2, 13.3, 13.5, main_grade + 4.6, main_grade + 6.6, "#4d6a6c", sty=GLASS)
+    for q in np.linspace(length + 0.2, w0 - 0.2, 4):
+        add_box(q - 0.04, q + 0.04, 13.24, 13.45, main_grade + 4.6, main_grade + 6.6, "#3a3a38")
+    add_box(length, w0, 19.0, 19.2, main_grade - 0.4, main_grade + 8.0, "#4a4642")
+    prims.append(pprofile({"ax": [-ay, ax], "off": plan(length + 4.1, 0)}, [(7.6, main_grade - 0.3), (19, main_grade - 0.3), (19, main_grade + 0.95), (12.8, main_grade + 0.95), (7.6, main_grade + 0.04)],
+                          0.05, 2.5, "#77746f"))
+    for i in range(6):
+        add_box(length + 0.05, length + 1.6, 9.0 + i * 0.4, 19, main_grade - 0.3, main_grade + 0.16 * (i + 1), "#a8a59e")
+    for ds, t in ((0.18, 14.6), (0.18, 15.2)):
+        prims.append(pcyl(F, length + ds, t, main_grade + 3, S.H + 1.0, 0.16, "#c3c5c4", sty=PLAIN, seg=8))
+
+    # rear block, seen from the theatre road (R looks north: s runs east from its west corner)
+    R2 = {"ax": [-ax, -ay], "off": plan(s_west, t_south)}
+
+    def back_box(s0, s1, t0, t1, z0, z1, col, **kwargs):
+        prims.append(pbox(R2, s0, s1, t0, t1, z0, z1, col, **kwargs))
+
+    a0, a1, end = s_west - bay1, s_west - bay0, s_west - s_east
+    for k in range(5):                                                            # glazed landings in the recess
+        z = back + 0.7 + storey * (k + 1)
+        back_box(a0 + 0.3, a1 - 0.3, 2.0, 2.25, z + 0.35, z + storey - 0.45, "#7f979b" if k < 4 else "#3d4a4e", sty=GLASS)
+        for q in np.linspace(a0 + 0.3, a1 - 0.3, 6):
+            back_box(q - 0.05, q + 0.05, 1.93, 2.05, z + 0.35, z + storey - 0.45, "#a9acab")
+    bz = slab_top - storey - 1.6                                                  # projecting balcony at the top of the recess
+    prims.append(pprofile({"ax": [ay, -ax], "off": [plan(s_west - a1 - 0.9, 0)[0] - ay * t_south, plan(s_west - a1 - 0.9, 0)[1] + ax * t_south]},
+                          [(-2.4, bz + 1.0), (4.6, bz + 1.0), (4.6, bz + 1.5), (-2.4, bz + 1.5)], 0, a1 - a0 + 1.8, "#d5cfc6"))
+    back_box(a0 - 0.9, a1 + 0.9, -4.6, -4.5, bz + 2.35, bz + 2.42, "#c9ccca")
+    for q in np.linspace(a0 - 0.85, a1 + 0.85, 9):
+        back_box(q - 0.025, q + 0.025, -4.58, -4.52, bz + 1.5, bz + 2.4, "#c9ccca")
+    for q0, t0 in ((a1 + 0.05, 0.15), (end - 1.2, 0.15), (end - 1.2, 12.4)):       # legs under the raised corner
+        back_box(q0, q0 + 1.15, t0, t0 + 1.2, back - 1.0, back + 0.8 + storey, granite)
+    back_box(a1 + 1.0, end - 0.2, 0.1, 13.7, back + 0.55 + storey, back + 0.72 + storey, "#cfc8c1", bottom=True)
+    back_box(a0 - 13.5, end + 1.4, -1.8, 12.4, slab_top + 2.5, slab_top + 3.05, "#d9d6cf", bottom=True)     # floating roof
+    for q in np.linspace(a0 - 11.5, end - 1.5, 7):
+        for t in (1.2, 9.6):
+            prims.append(pcyl(R2, q, t, slab_top - 0.4, slab_top + 2.6, 0.24, "#cfccc4", sty=PLAIN, seg=10))
+    back_box(a0 - 8, end - 6, 3.4, 9.0, slab_top - 0.4, slab_top + 2.4, "#8d8a85")
+    back_box(-0.2, a0 + 4, -2.2, -1.9, back - 0.8, back + 1.0, "#c0b8b0")          # low wall in front
+    prims.append(pcyl(F, s_east - 1.6, t_south - 8.6, -1.2, back + 1.35, 6.6, "#c4bdb4", sty=5, seg=36))     # round ramp at the corner
+    prims.append(pcyl(F, s_east - 1.6, t_south - 8.6, back + 1.35, back + 1.4, 5.9, "#a9a7a2", sty=PLAIN, seg=36))
+    # lecture hall beside it: raised on columns under a wide sloping eave
+    east_face = S.face(92, min_len=15, rank=0) if abs(S.face(92, min_len=15)["len"] - 21.3) < 3 else min(
+        (e for e in S.edges() if abs(e["bearing"] - 92) < 20 and e["len"] > 12), key=lambda e: abs(e["len"] - 21.3))
+    H2 = edge_frame(east_face)
+    hall = lambda *q, **k: prims.append(pbox(H2, *q, **k))
+    L2 = H2["len"]
+    hall(0.0, L2, -3.6, 0.1, back + 4.6, back + 5.0, "#cfc4bb", bottom=True)
+    for s in np.linspace(0.6, L2 - 1.5, 4):
+        hall(s, s + 0.95, -3.4, -2.5, back - 0.6, back + 4.7, "#cfc4bb")
+    hall(0.1, L2 - 0.1, -0.1, 0.05, back, back + 4.6, "#5b2f2e")
+    for s in np.linspace(1.6, L2 - 4.4, 4):
+        hall(s, s + 2.6, -0.16, 0.02, back + 5.6, back + 10.6, "#4c5b5f", sty=GLASS)
+        for z in (back + 7.2, back + 8.9):
+            hall(s, s + 2.6, -0.22, 0, z, z + 0.12, "#cfc4bb")
+    prims.append(pprofile({"ax": [-H2["ax"][1], H2["ax"][0]], "off": [H2["off"][0] + H2["ax"][0] * L2, H2["off"][1] + H2["ax"][1] * L2]},
+                          [(-4.4, back + 10.9), (0.4, back + 11.9), (0.4, back + 12.5), (-4.4, back + 11.25)], -0.6, L2 + 0.6, "#dcd6cd"))
+    for s in np.linspace(0.3, L2 - 0.3, 12):
+        hall(s - 0.03, s + 0.03, -3.5, -3.44, back + 0.2, back + 1.25, "#a9acab")
+    hall(0.3, L2 - 0.3, -3.52, -3.42, back + 1.2, back + 1.27, "#a9acab")
+
     # Roof slab and small rooftop enclosures seen in the aerial image.
-    masses += mass(older, S.H - 0.95, S.H, "#a89b8d", roof, PLAIN, parapet=0.18)
-    add_box(-0.85, length + 0.85, -1.15, 0.08, S.H - 1.04, S.H, "#938477", bottom=True)
+    masses += mass(older, S.H - 0.95, S.H + 0.5, "#a79d92", roof, PLAIN, parapet=0.18)
+    add_box(-1.0, length + 1.0, -1.2, 0.08, S.H - 1.1, S.H + 0.5, "#a0968b", bottom=True)
+    for s0, s1 in ((-1.0, 0.08), (length - 0.08, length + 1.0)):
+        add_box(s0, s1, -1.2, 52, S.H - 1.1, S.H + 0.5, "#a0968b", bottom=True)
     for s0, s1, t0, t1 in ((12, 18.5, 9.0, 17.6), (63.8, 72.0, 17.8, 25.6)):
         add_box(s0, s1, t0, t1, S.H - 0.25, S.H + 1.2, "#a6a69e")
     for s in np.arange(2.3, 8.6, 1.43):
         for t in np.arange(11.5, 44.5, 3.2):
             add_box(s, s + 0.76, t, t + 2.28, S.H - 0.2, S.H + 0.04, "#848c89")
-    for t in (74.4, 78.0):
-        add_box(10.5, 56.0, t, t + 0.82, 17.47, 18.05, "#adbbb9")
-
     # Wide stairs, sloping stone cheek walls and the flared concrete entrance canopy.
     foot, top_step = -8.65, -4.35
     half = 7.05
@@ -1285,9 +1329,10 @@ def m_electronics(S):
         for ds, z, r in ((-0.7, h - 0.48, 1.03), (0.62, h - 0.32, 1.16), (0, h + 0.28, 1.36)):
             shrub(R, s + ds, -3.34, z, r, "#53633c", 0.86)
 
-    top = round(S.H + 1.2, 2)
+    top = round(slab_top + 3.1, 2)
     levels = [
         (band(-8, length + 9, -27, 13), main_grade, 7.0),
+        (band(length + 1, length + 27, -6, 24), main_grade, 3.6),
         (band(east - 5, west + 5, north - 6, south + 6), court_grade, 4.8),
     ]
     grades = [{"type": "level", "ring": site_rings(S, p)[0], "height_m": round(S.gmin + z, 2),
@@ -1303,7 +1348,7 @@ def m_electronics(S):
         "name_en": "College of Electronics Information and Applied Science",
         "front_bearing": round(front["bearing"], 1), "focus_heading": round(front["bearing"] + 189, 1),
         "appearance": ("photo-based five-storey brick frontage with a broad entrance stair and flared canopy, "
-                       "an open courtyard with a glazed stair tower, and stepped rear roofs"),
+                       "an open courtyard with a glazed stair tower, a low west wing across a bridge, and a seven-storey stone block with a floating roof behind"),
     }
 
 
@@ -1523,26 +1568,34 @@ def facade_model(masses, prims, front, top, floors, appearance):
 
 
 def m_emart(S):
-    """Hillside shop beside Renaissance Park, visible in the gate-side aerial."""
+    """Shops and cafes on the slope beside Renaissance Park: four floors towards Woojeongwon, two towards the park."""
     front = S.face(222, min_len=10)
     prims = []
     F = Frontage(S, front, prims)
     length, grade = F.length, F.grade(2)
-    wall, green, pale = "#deded5", "#679279", "#e7e7dd"
-    roof = S.H - 0.56
-    masses = mass(S.poly, -1.5, roof, wall, green, PLAIN, parapet=0.23)
-    cap = S.poly.intersection(Polygon([F.plan(s, t) for s, t in ((0, 8.8), (length, 8.8), (length, 34), (0, 34))]))
-    masses += mass(cap, roof - 0.28, S.H, pale, pale, PLAIN, parapet=0.16)
+    wall, pale, blue = "#a3a1a8", "#e4e4e0", "#3f7196"
+    roof, fh = S.H - 0.7, 3.0
+    masses = mass(S.poly, -1.5, roof, wall, pale, PLAIN, parapet=0.2)
+    masses += mass(S.poly.buffer(0.45, join_style=2), roof - 0.05, roof + 0.13, blue, blue, PLAIN, parapet=0)
+    masses += mass(S.poly.buffer(0.2, join_style=2), roof + 0.13, S.H, pale, pale, PLAIN, parapet=0.1)
     for edge in (front, S.face(312, min_len=12), S.face(132, min_len=17)):
         side = Frontage(S, edge, prims)
-        side.glass(0.9, side.length - 0.9, -0.14, grade + 4.0, grade + 5.84,
-                   max(4, round(side.length / 1.5)), "#627776", trim="#b9beb2")
-    F.glass(1.0, length - 1.05, -0.18, grade + 0.38, grade + 2.75, 8, rows=2)
-    F.box(0.52, length - 0.5, -1.24, 0.04, grade + 3.18, grade + 3.59, "#444947", bottom=True)
-    F.box(2.1, length - 2.15, -1.27, -1.22, grade + 3.28, grade + 3.48, "#d8ad3a")
-    F.steps(1.0, length - 0.8, -1.92, 0, grade, 0.38, 3)
-    return facade_model(masses, prims, front, S.H, 2,
-                        "hillside shop with green and cream roof sections from the campus aerial and an estimated storefront facing Woojungwon")
+        bays = max(3, round(side.length / 3.6))
+        for k in range(1, 4):
+            z = grade + 0.6 + k * fh
+            if z + 1.5 > roof:
+                continue
+            for b in range(bays):
+                a = 0.6 + b * (side.length - 1.2) / bays
+                side.glass(a + 0.25, a + (side.length - 1.2) / bays - 0.25, -0.1, z, z + 1.5, 3, "#5f8389", rows=2, trim="#eef0ee")
+            side.box(0, side.length, -0.06, 0.02, z - 0.55, z - 0.4, "#d4d3d5")
+    F.glass(1.0, length - 1.05, -0.18, grade + 0.2, grade + 2.6, 8, rows=2)
+    F.box(0.52, length - 0.5, -1.0, 0.04, grade + 2.75, grade + 3.35, "#33363a", bottom=True)
+    F.box(1.2, length * 0.55, -1.05, -0.99, grade + 2.85, grade + 3.25, "#d8ad3a")
+    F.box(0.5, 2.6, -0.3, -0.12, grade + 4.6 + fh, grade + 5.6 + fh, "#c0304a")
+    F.box(length - 3.2, length - 0.4, -0.3, -0.12, grade + 6.4 + fh, grade + 7.3 + fh, "#2f6fa8")
+    return facade_model(masses, prims, front, S.H, 4,
+                        "grey-tiled building with white window frames, a blue roof edge and shops on the lowest floor (street view of June 2026)")
 
 
 def m_second_dormitory(S):
@@ -1654,69 +1707,138 @@ def m_global_hall(S):
 
 
 def m_student_union(S):
-    front = min((edge for edge in S.edges() if 160 <= edge["bearing"] <= 200 and edge["len"] >= 14),
-                key=lambda edge: (edge["a"][1] + edge["b"][1]) / 2)
+    """Two pale tiled storeys with long teal ribbon windows and brick edge strips, a stepped tower behind (street views, July 2026)."""
+    front = S.face(180, min_len=14)
     prims = []
-    F = Frontage(S, front, prims)
-    c, grade = F.length / 2, F.grade(6.0)
-    landing, wall, trim = grade + 1.42, "#ded7ca", "#bd9e8d"
-    top = S.H
-    masses = mass(S.poly, -1.55, top - 0.3, wall, "#a69e91", ENGINEERING_WING,
-                  fh=3.55, bw=4.2, floor0=landing, parapet=0.55)
-    masses += mass(S.poly, top - 0.30, top, trim, "#aaa296", PLAIN, parapet=0.6)
-    for rank in (0, 2):
-        side = Frontage(S, S.face(180, min_len=14, rank=rank), prims)
-        side.box(0, side.length, -0.13, 0.07, landing - 0.4, top - 0.33, wall)
-        side.glass(0.7, side.length - 0.7, -0.20, landing + 0.93, landing + 3.62, 12, rows=3)
-        side.glass(0.7, side.length - 0.7, -0.20, top - 3.79, top - 2.27, 12, rows=2)
-        side.box(0, 0.4, -0.24, 0.07, landing - 0.70, top, trim)
-    F.glass(c - 7.0, c + 7.0, -0.19, landing, landing + 3.74, 11, rows=3, color="#405959")
-    F.box(c - 9.2, c + 9.2, -1.43, 0.12, landing + 3.74, landing + 5.17, wall, bottom=True)
-    F.box(c - 7.36, c + 7.36, -0.17, 0.04, landing + 5.16, top - 0.3, wall)
-    for s in (c - 7.54, c + 7.54):
-        F.box(s - 0.39, s + 0.39, -1.22, 0.07, landing, landing + 3.74, trim)
-    F.steps(c - 9.7, c + 9.7, -4.35, -0.13, grade, landing - grade, 9)
-    top_block = S.poly.intersection(Polygon([F.plan(s, t) for s, t in
-                                      ((c - 5, 8), (c + 5, 8), (c + 5, 17), (c - 5, 17))]))
-    masses += mass(top_block, top - 0.7, top + 1.85, trim, "#b2a99c", MODERN, fh=2.3, bw=7, floor0=top - 0.5, parapet=0.26)
-    model = facade_model(masses, prims, front, top + 1.85, 3,
-                         "photo-based brick front with two long window bands, a glazed central entrance and wide steps facing the plaza")
-    approach = Polygon([F.plan(s, t) for s, t in
-                        ((c - 10.3, -7.35), (c + 10.3, -7.35), (c + 10.3, 0.1), (c - 10.3, 0.1))]).difference(S.poly)
-    model["pavement"] = [{"kind": "paving", "rings": site_rings(S, part)}
-                          for part in (approach.geoms if approach.geom_type == "MultiPolygon" else [approach])]
-    model["terrain_mods"] = [F.apron(c - 12.0, c + 12.0, -8.5, 2.0, grade, 2.8)]
+    wall, trim, teal = "#e9dfd9", "#cc9a8a", "#3f7f7c"
+    x = [p[0] for p in S.poly.exterior.coords]
+    south = max(front["a"][1], front["b"][1])
+    y0 = min(p[1] for p in S.poly.exterior.coords if p[1] > south - 1.0)
+    west, east = min(p[0] for p in S.poly.exterior.coords if p[1] < south + 14 and p[1] > south - 1), max(x)
+    long_front = {"a": (west, y0), "b": (east, y0), "dir": (1.0, 0.0), "out": (0.0, -1.0), "len": east - west, "bearing": 180.0}
+    F = Frontage(S, long_front, prims)
+    L, grade = F.length, F.grade(6.0)
+    landing, top = grade + 0.75, S.H
+    c = L * 0.49
+    body = S.poly.intersection(box(min(x) - 1, y0, max(x) + 1, 200))
+    near = lambda a, b: a[1] < y0 + 0.8 and b[1] < y0 + 0.8
+
+    def styles(poly):
+        pts = list(poly.exterior.coords)
+        out = []
+        for a, b in zip(pts, pts[1:]):
+            side = min(a[0], b[0]) > east - 0.4 or (max(a[1], b[1]) < y0 + 15 and max(a[0], b[0]) < west + 0.4)
+            out.append(BRICK(wall) if near(a, b) or side else [ENGINEERING_WING, 3.6, 4.4, wall])
+        return out
+
+    masses = mass(body, -1.55, top - 0.45, wall, "#b3aca2", ENGINEERING_WING, fh=3.6, bw=4.4, floor0=landing, parapet=0.3, edge_sty=styles)
+    masses += mass(body, top - 0.45, top, trim, "#b3aca2", PLAIN, parapet=0.5)
+    # front: one continuous upper ribbon, taller windows below on both sides of the entrance
+    F.glass(1.9, L - 1.9, -0.16, landing + 6.1, landing + 8.2, 40, teal, rows=2)
+    F.glass(1.9, c - 10.2, -0.16, landing + 1.0, landing + 3.0, 11, teal, rows=2)
+    F.glass(c + 10.4, L - 1.9, -0.16, landing + 0.7, landing + 4.2, 13, teal, rows=3)
+    for s in (0.0, L - 0.75):
+        F.box(s, s + 0.75, -0.24, 0.1, -0.6, top - 0.3, trim)
+    F.box(0, L, -0.2, 0.1, landing + 4.95, landing + 5.25, trim)
+    # east side beside the bicycle stands: the same two bands
+    E = Frontage(S, S.face(90, min_len=12, rank=0) if S.face(90, min_len=12)["len"] < 30 else S.face(90, min_len=12, rank=1), prims)
+    E.glass(1.6, E.length - 5.0, -0.16, landing + 6.1, landing + 8.2, 11, teal, rows=2)
+    E.glass(1.6, E.length - 5.0, -0.16, landing + 0.4, landing + 4.2, 11, teal, rows=3)
+    for s in (0.0, E.length - 0.7):
+        E.box(s, s + 0.7, -0.24, 0.1, -0.6, top - 0.3, trim)
+    # entrance: glazed doors under a deep canopy
+    F.glass(c - 7.6, c + 7.6, -0.2, landing, landing + 3.6, 13, "#36504f", rows=2)
+    F.box(c - 9.6, c + 9.6, -5.0, 0.1, landing + 3.75, landing + 4.95, "#efe9e4", bottom=True)
+    F.box(c - 9.7, c + 9.7, -5.1, -4.9, landing + 4.7, landing + 5.0, trim)
+    for s in (c - 9.0, c - 3.2, c + 3.2, c + 9.0):
+        F.box(s - 0.3, s + 0.3, -4.6, -4.0, landing - 0.7, landing + 3.75, "#efe9e4")
+    F.steps(c - 9.8, c + 9.8, -6.3, -0.13, grade, landing - grade, 5)
+    # stepped tower about 10 m behind the front
+    m = L * 0.52
+    block = lambda s0, s1, t0, t1: Polygon([F.plan(s, t) for s, t in ((s0, t0), (s1, t0), (s1, t1), (s0, t1))])
+    for s0, s1, t0, z1 in ((m - 12.2, m + 11.8, 11.2, 19.4), (m - 6.6, m + 6.6, 10.4, 22.8)):
+        masses += mass(block(s0, s1, t0, 26.0), top - 0.7, z1, wall, "#b3aca2", BRICK(wall)[0], fh=3.4, bw=4, floor0=0, parapet=0.3,
+                       edge_sty=lambda poly: [BRICK(wall)] * (len(poly.exterior.coords) - 1))
+        F.box(s0 - 0.12, s1 + 0.12, t0 - 0.14, 26.1, z1 - 0.5, z1 + 0.06, trim)
+        for s in (s0 - 0.1, s1 - 0.6):
+            F.box(s, s + 0.7, t0 - 0.16, t0 + 0.1, top - 0.6, z1, trim)
+    for k in range(3):
+        z = top + 1.0 + k * 3.05
+        F.glass(m - 4.6, m + 4.6, 10.24, z, z + 1.5, 7, teal, rows=2)
+    for s0, s1 in ((m - 10.9, m - 7.6), (m + 7.6, m + 10.5)):
+        for z in (top + 1.0, top + 4.1):
+            F.glass(s0, s1, 11.04, z, z + 1.4, 3, teal, rows=2)
+    model = facade_model(masses, prims, long_front, 22.9, 3,
+                         "pale tiled front with teal ribbon windows, pink brick edge strips, a deep entrance canopy and a stepped central tower, from photographs and street views")
     return model
 
 
 def m_portal_hall(S):
-    """Academic halls with matching deep brick entry frames."""
+    """Academic halls: white wings and a deep brick portal around rows of teal windows (photographs)."""
     business = S.id == "way/474085539"
     front = S.face(181 if business else 1, min_len=45)
     prims = []
     F = Frontage(S, front, prims)
     c, grade = F.length / 2, F.grade(3.75)
-    landing = grade + 0.91
-    brick, panel = "#a78575", "#d4c9b6"
+    landing = grade + 0.95
+    brick, white, teal = "#a57f72", "#e8e7e3", "#3c7470"
     top = S.H
     run = 13.6 if business else 14.8
-    masses = mass(S.poly, -1.45, top - 0.31, panel, "#a29a90", ENGINEERING_WING,
-                  fh=3.52, bw=5.25, floor0=landing, parapet=0.56)
-    for x in (c - run, c + run - 2.25):
-        F.box(x, x + 2.25, -1.13, 0.12, landing - 0.30, top, brick)
-    F.box(c - run, c + run, -1.15, 0.14, top - 1.82, top, brick, bottom=True)
-    for offset in (0.21, 0.46, 0.69):
-        for s in (c - run + 2.22 + offset, c + run - 2.22 - offset):
-            F.box(s - 0.044, s + 0.044, -1.10 + offset, 0.03, landing, top - 1.85 + offset, "#a48b7c")
-        F.box(c - run + 2.16, c + run - 2.16, -1.11 + offset, 0.04, top - 1.88 + offset, top - 1.79 + offset,
-              "#a48b7c", bottom=True)
-    lo, hi = c - run + 2.95, c + run - 2.95
-    F.box(lo - 0.2, hi + 0.2, -0.10, 0.06, landing, top - 1.82, panel)
-    for z, height in ((landing + 0.02, 2.55), (landing + 4.07, 1.53), (landing + 7.62, 1.54)):
-        F.glass(lo, hi, -0.18, z, z + height, 16, rows=2, trim="#7c8176")
-    F.steps(lo - 1.3, hi + 1.3, -3.35, -0.16, grade, landing - grade, 6)
+    split = lambda t0, t1: S.poly.intersection(Polygon([F.plan(s, t) for s, t in ((-80, t0), (140, t0), (140, t1), (-80, t1))]))
+
+    def styles(poly):
+        out = []
+        for a, b in zip(poly.exterior.coords, poly.exterior.coords[1:]):
+            d = [(p[0] - F.frame["off"][0]) * -F.frame["ax"][1] + (p[1] - F.frame["off"][1]) * F.frame["ax"][0] for p in (a, b)]
+            out.append([SLITS if max(map(abs, d)) < 9 else ENGINEERING_WING, 3.55, 3.4 if max(map(abs, d)) < 9 else 4.6, white])
+        return out
+
+    wings = top - (2.6 if business else 0.8)
+    masses = mass(S.poly, -1.45, wings, white, "#a29a90", ENGINEERING_WING, fh=3.55, bw=4.6, floor0=landing, parapet=0.4, edge_sty=styles)
+    # brick block behind the portal, standing above the wings
+    core = Polygon([F.plan(s, t) for s, t in ((c - run, 0.05), (c + run, 0.05), (c + run, 11.0), (c - run, 11.0))]).intersection(S.poly)
+    masses += mass(core, -1.0, top, brick, "#a29a90", 27, floor0=landing, parapet=0.4, edge_sty=lambda poly: [BRICK(brick)] * (len(poly.exterior.coords) - 1))
+    deep = 2.6
+    for x in (c - run, c + run - 2.6):
+        F.box(x, x + 2.6, -deep, 0.12, grade - 0.5, top, brick)
+    F.box(c - run, c + run, -deep, 0.14, top - 2.1, top, brick, bottom=True)
+    for k in range(4):                                                          # the frame steps inwards towards the windows
+        o, t = 0.32 * (k + 1), -deep + 0.55 * (k + 1)
+        shade = "#94705f" if k % 2 else "#a27c6e"
+        for a, b in ((c - run + 2.6, c - run + 2.6 + o), (c + run - 2.6 - o, c + run - 2.6)):
+            F.box(a, b, t, 0.05, grade, top - 2.0, shade)
+        F.box(c - run + 2.5, c + run - 2.5, t, 0.05, top - 2.1 - o, top - 2.0, shade, bottom=True)
+    lo, hi = c - run + 4.0, c + run - 4.0
+    F.box(lo, hi, -0.10, 0.06, landing, top - 2.2, white)
+    bay = (hi - lo) / 4
+    for floor in (1, 2):
+        z = landing + 3.55 * floor
+        F.box(lo, hi, -0.45, 0, z - 0.75, z + 0.55, white, bottom=True)
+        for k in range(4):
+            F.glass(lo + bay * k + 0.22, lo + bay * (k + 1) - 0.22, -0.2, z + 0.62, z + 2.45, 4, teal, rows=2, trim="#38433f")
+            F.box(lo + bay * k - 0.16, lo + bay * k + 0.16, -0.42, 0, z + 0.5, z + 2.8, white)
+    if business:                                                                # open ground floor behind white columns
+        F.box(lo, hi, -0.16, 0, landing, landing + 2.8, "#c9c6bd")
+        for k in range(4):
+            F.glass(lo + bay * k + 0.5, lo + bay * (k + 1) - 0.5, -0.24, landing + (0.02 if k == 2 else 0.95), landing + 2.4, 4, "#34504d", rows=2, trim="#38433f")
+            if k:
+                F.box(lo + bay * k - 0.26, lo + bay * k + 0.26, -1.5, -0.98, landing, landing + 2.85, white)
+        F.box(lo, hi, -1.6, 0, landing + 2.75, landing + 3.0, white, bottom=True)
+    else:
+        for k in range(4):
+            F.glass(lo + bay * k + 0.3, lo + bay * (k + 1) - 0.3, -0.2, landing + (0.02 if k in (1, 2) else 0.8), landing + 2.6, 4, "#2f6660", rows=2, trim="#38433f")
+        side = Frontage(S, S.face(272, min_len=14), prims)                       # brick end with the blue banner
+        side.box(side.length - 11.0 if side.frame["ax"][1] < 0 else 0.0, side.length if side.frame["ax"][1] < 0 else 11.0, -0.35, 0.1, -0.5, top, brick)
+        b0 = (side.length - 8.2) if side.frame["ax"][1] < 0 else 4.6
+        side.box(b0, b0 + 3.6, -0.47, -0.3, top - 9.6, top - 1.2, "#4b8fc0")
+        prims.append({"t": "sphere", "ax": side.frame["ax"], "off": side.frame["off"], "s": round(b0 + 1.9, 3), "t_": -0.42, "z": round(top - 6.6, 2), "r": 0.62, "sz": 1.0, "jit": 0, "col": "#5b6b7a", "sty": PLAIN})
+    F.box(c - run + 2.4, c + run - 2.4, -deep + 0.1, 0.0, grade - 0.4, landing, "#b4b1aa")
+    F.steps(c - run + 2.0, c + run - 2.0, -deep - 2.4, -deep + 0.1, grade, landing - grade, 6)
+    for x in (c - run + 1.6, c + run - 1.6):
+        F.box(x - 1.3, x + 1.3, -deep - 2.7, -deep, grade - 0.4, landing + 0.35, "#b9b6b0")
+        prims.append({"t": "sphere", "ax": F.frame["ax"], "off": F.frame["off"], "s": round(x, 3), "t_": -deep - 1.4, "z": round(landing + 1.3, 2), "r": 1.5, "sz": 0.55, "jit": 0.14, "col": "#47682f"})
     return facade_model(masses, prims, front, top, 3,
-                        "photo-based stepped brick portal around horizontal window bands, glazed entrance and stone approach")
+                        "white wings with narrow windows and a deep, stepped brick portal around rows of teal windows over a colonnaded entrance, from photographs")
 
 
 def m_physical_education(S):
@@ -1816,36 +1938,49 @@ def depth_from(F, poly):
 
 
 def m_ceramics(S):
+    """Red walls, mosaic pillars and two rows of windows over a stone base; tiled roof (photographs)."""
     front = S.face(259, min_len=25)
     prims = []
     F = Frontage(S, front, prims)
     grade = F.grade(4.8)
-    main = grade + 1.05
-    brick, trim = "#a05b48", "#d6c9ad"
+    main = grade + 2.7
+    red, base, teal = "#a2503d", "#cfc7b8", "#3b5552"
     top = S.H
-    masses = mass(S.poly, -1.5, top - 0.55, brick, "#47545e", PLAIN, parapet=0.15)
-    prims.append(gabled_roof(F, depth_from(F, S.poly), top - 0.48, top, "#41494f"))
-    F.box(0, F.length, -0.13, 0.03, -0.45, main - 0.1, "#bab7aa", sty=ENGINEERING_WING, fh=3.1, bw=6)
-    for i, s in enumerate(np.linspace(4.4, F.length - 4.4, 5)):
-        F.box(s - 0.73, s + 0.73, -0.18, 0.08, main + 0.1, top - 1.11, trim)
-        for row, z in enumerate(np.arange(main + 0.33, top - 1.30, 0.42)):
-            # Small patterned ceramic insets on the five vertical façade panels.
-            span = 0.39 if row % 2 else 0.52
-            color = ("#6a7672", "#a48662", "#b1a894")[(i + row) % 3]
-            prims.append(pprofile(F.frame, [(s - span, z), (s, z + 0.18), (s + span, z), (s, z - 0.18)],
-                                  -0.205, -0.176, color))
-    for s in np.linspace(1.9, F.length - 1.9, 6):
-        for z in (main + 1.0, top - 3.44):
-            F.glass(s - 1.25, s + 1.25, -0.12, z, z + 1.56, 3)
-    c = F.length / 2
-    F.glass(c - 1.45, c + 1.45, -0.22, main, main + 2.39, 3, rows=2)
-    F.steps(c - 2.0, c + 2.0, -3.4, -0.12, grade, main - grade, 7)
+    body = lambda poly: [[PLAIN, 3.3, 5, red]] * (len(poly.exterior.coords) - 1)
+    masses = mass(S.poly, main - 0.05, top - 0.55, red, "#47545e", PLAIN, parapet=0.15, edge_sty=body)
+    masses += mass(S.poly, -1.5, main, base, "#47545e", 5, parapet=0)
+    prims.append(gabled_roof(F, depth_from(F, S.poly), top - 0.48, top, "#3d464f"))
+    storey = (top - 0.8 - main) / 2
+    pillars = np.linspace(4.6, F.length - 4.6, 5)
+    for i, s in enumerate(pillars):
+        F.box(s - 0.85, s + 0.85, -0.28, 0.08, main - 0.1, top - 0.6, "#d9d2bf", sty=PLAIN)
+        for row, z in enumerate(np.arange(main + 0.35, top - 1.1, 0.62)):        # patterned mosaic
+            span = 0.62 if row % 2 else 0.36
+            color = ("#6f7d80", "#b08a4e", "#8f9c97", "#7a6a58")[(i + row) % 4]
+            prims.append(pprofile(F.frame, [(s - span, z), (s, z + 0.24), (s + span, z), (s, z - 0.24)], -0.31, -0.27, color))
+    edges = [0.2, *pillars, F.length - 0.2]
+    for k, (a, b) in enumerate(zip(edges, edges[1:])):
+        a, b = a + 1.05, b - 1.05
+        for floor in (0, 1):
+            z = main + storey * floor + 0.95
+            if floor == 0 and k == 3:                                            # brown double door at the head of the steps
+                F.box(a, b, -0.2, 0.05, main, main + 2.5, "#4a2d25")
+                F.box((a + b) / 2 - 0.03, (a + b) / 2 + 0.03, -0.23, 0.05, main, main + 2.4, "#241a17")
+                continue
+            F.glass(a, b, -0.12, z, z + 1.45, 4, teal, rows=2, trim="#30312f")
+    c = (edges[3] + edges[4]) / 2
+    F.steps(c - 2.2, c + 2.2, -5.4, -1.2, grade, main - grade, 14)
+    F.box(c - 2.2, c + 5.5, -1.25, 0.05, grade - 0.4, main, base)
+    F.box(c - 2.55, c - 2.2, -5.5, 0.0, grade - 0.4, grade + 1.2, base)
+    F.box(1.2, 2.8, -0.12, 0.05, grade, grade + 2.1, "#5a5a55")
+    F.box(7.5, 9.6, -0.12, 0.05, grade + 1.3, grade + 1.95, "#3b4644")
     E = Frontage(S, S.face(169, min_len=15), prims)
-    E.glass(2.1, 8.3, -0.19, E.grade(2.0) + 0.3, top - 1.4, 4, rows=7, trim="#a3a5a0")
+    g = E.grade(2.0)
+    E.glass(2.1, 8.3, -0.19, max(g, 0) + 0.1, top - 1.2, 4, "#6f8f98", rows=7, trim="#c9cccb")
+    E.box(0.6, 2.0, -0.75, 0.1, max(g, 0) - 0.3, top - 0.7, red)
     model = facade_model(masses, prims, front, top, 3,
-                         "red-brick Ceramics Hall with ceramic panels, two rows of windows, a glazed end bay and hillside steps")
-    apron = Polygon([F.plan(s, t) for s, t in ((-0.2, -6.5), (F.length + 0.2, -6.5),
-                                               (F.length + 0.2, 0), (-0.2, 0))])
+                         "red Ceramics Hall over a stone base: mosaic pillars, two rows of windows, outdoor steps, a glazed end bay and a dark tiled roof, from photographs")
+    apron = Polygon([F.plan(s, t) for s, t in ((-0.2, -6.5), (F.length + 0.2, -6.5), (F.length + 0.2, 0), (-0.2, 0))])
     model["pavement"] = [{"kind": "paving", "rings": site_rings(S, apron)}]
     return model
 
@@ -1878,36 +2013,54 @@ def m_horticulture(S):
 
 
 def m_life_sciences(S):
-    front = S.face(2, min_len=40)
+    """Yellow-brick stair block and low entrance hall on the road, white wings with ribbon windows behind (street views, July 2026)."""
+    ochre, honey, white, roof = "#b99a63", "#cba04b", "#dfe2e2", "#c8c4b7"
+    top = S.H
+    ring = S.poly.exterior.coords
+    X, Y = min(p[0] for p in ring), max(p[1] for p in ring)                    # footprint corner nearest the road fork
+    south = min(p[1] for p in ring)
+    part = lambda x0, y0, x1, y1: S.poly.intersection(box(X + x0, south + y0, X + x1, south + y1))
+    front = {"a": (X + 4.6, south + 18.6), "b": (X + 4.6, south), "dir": (0.0, -1.0), "out": (-1.0, 0.0), "len": 18.6, "bearing": 270.0}
     prims = []
     F = Frontage(S, front, prims)
-    grade = F.grade(5.5)
-    landing = grade + 0.63
-    cream, ochre, roof = "#d9d4c0", "#b5a078", "#c8c4b7"
-    top = S.H
-    north = Polygon([F.plan(s, t) for s, t in ((0, -0.2), (F.length, -0.2), (F.length, 28), (0, 28))])
-    high = S.poly.intersection(north)
-    low = S.poly.difference(high)
-    masses = mass(high, -1.55, top, cream, roof, ENGINEERING_WING, fh=3.3, bw=6.1, floor0=landing, parapet=0.6)
-    masses += mass(low, -1.55, top - 2.75, cream, roof, ENGINEERING_WING, fh=3.3, bw=6.1, floor0=landing, parapet=0.56)
-    # Honey-coloured brick volumes flank the recessed north entrance.
-    c = F.length * 0.63
-    F.box(c + 3.8, min(F.length - 0.18, c + 16.2), -0.46, 0.12, landing - 0.7, top - 0.06, ochre)
-    for z in (landing + 2.55, landing + 6.1, landing + 9.55):
-        F.glass(c + 5.28, c + 6.27, -0.52, z, z + 1.5, 2, "#3e666c")
-    F.glass(c - 4.6, c + 3.1, -0.53, landing + 0.02, landing + 2.92, 8, rows=3, trim="#7e8173")
-    F.box(c - 5.6, c + 4.5, -2.6, 0.05, landing + 2.97, landing + 3.39, ochre, bottom=True)
-    F.steps(c - 5.4, c + 4.2, -3.55, -0.16, grade, landing - grade, 4)
-    W = Frontage(S, S.face(272, min_len=15, rank=1), prims)
-    wc, wg = W.length / 2, W.grade(4.5)
-    W.glass(wc - 4.5, wc + 4.5, -0.19, wg + 1.04, wg + 3.82, 8, rows=2)
-    W.box(wc - 5.2, wc + 5.2, -1.25, 0.08, wg + 3.81, wg + 4.13, ochre, bottom=True)
-    W.steps(wc - 5.3, wc + 5.3, -3.44, -0.12, wg, 1.04, 7)
-    model = facade_model(masses, prims, front, top, 4,
-                         "stepped cream and yellow-brick Life Sciences block with horizontal windows and two glazed entrances")
-    apron = Polygon([F.plan(s, t) for s, t in ((0.5, -12.4), (F.length - 0.5, -12.4),
-                                               (F.length - 0.5, -0.1), (0.5, -0.1))])
-    model["pavement"] = [{"kind": "paving", "rings": site_rings(S, apron)}]
+    grade = F.grade(4.0)
+    landing = grade + 0.62
+    brick = lambda color: (lambda poly: [BRICK(color)] * (len(poly.exterior.coords) - 1))
+    # four-storey brick block facing the road
+    masses = mass(part(0, -1, 14, 18.6), -1.5, top, ochre, roof, 27, floor0=landing, parapet=0.5, edge_sty=brick(ochre))
+    # one-storey hall to its left
+    masses += mass(part(-1, 18.4, 17.4, 60), -1.5, grade + 4.5, honey, roof, 27, floor0=landing, parapet=0.3, edge_sty=brick(honey))
+    # wings with dark ribbon windows, stair tower of ochre brick on the lane
+    wing = dict(fh=3.35, bw=5.4, floor0=landing, parapet=0.5)
+    masses += mass(part(14, -1, 200, 16.4), -1.5, top - 1.4, white, roof, ENGINEERING_WING, **wing)
+    masses += mass(part(17.4, 16.4, 200, 60), -1.5, top - 1.4, white, roof, ENGINEERING_WING, **wing)
+    masses += mass(box(X + 33.2, south + 26, X + 40.4, Y + 0.6), -1.0, top + 0.6, ochre, roof, 27, floor0=landing, parapet=0.4, edge_sty=brick(ochre))
+    # three narrow windows at the left end, glazed entrance with a thin canopy line, ramp with a rail
+    L = F.length
+    left = 1.0 if F.frame["ax"][1] < 0 else L - 3.0                             # north end of the west face
+    for z in (landing + 4.3, landing + 7.6, landing + 10.9):
+        F.glass(left, left + 1.9, -0.1, z, z + 1.9, 2, "#35474c", rows=2)
+    door = left + 0.2 if left < 2 else left - 4.0
+    F.glass(door, door + 5.6, -0.14, landing, landing + 2.9, 6, "#3a4648", rows=2)
+    F.box(min(left, 0.0) - 0.4, max(left + 3.0, door + 8.0), -1.6, 0.05, landing + 3.1, landing + 3.4, "#5b5d5a", bottom=True)
+    F.steps(door - 0.4, door + 6.0, -1.9, -0.1, grade, landing - grade, 4)
+    ramp = {"ax": F.frame["ax"], "off": F.frame["off"]}
+    r0, r1 = (door + 6.4, L - 0.6) if left < 2 else (0.6, door - 0.8)
+    high_left = left < 2
+    prims.append(pprofile(ramp, [(r0, grade - 0.4), (r1, grade - 0.4), (r1, grade + (0.03 if high_left else landing - grade)), (r0, landing if high_left else grade + 0.03)],
+                          -1.75, -0.35, "#a7a59f"))
+    for k in range(7):
+        s = r0 + (r1 - r0) * k / 6
+        z = landing + (grade - landing) * (k / 6 if high_left else 1 - k / 6)
+        F.box(s - 0.025, s + 0.025, -1.72, -1.67, z, z + 0.95, "#b9bdbd")
+    prims.append(pprofile(ramp, [(r0, (landing if high_left else grade) + 0.9), (r1, (grade if high_left else landing) + 0.9), (r1, (grade if high_left else landing) + 0.96),
+                                 (r0, (landing if high_left else grade) + 0.96)], -1.73, -1.66, "#b9bdbd"))
+    model = facade_model(masses, prims, front, top + 0.6, 4,
+                         "four-storey yellow-brick block and low entrance hall beside the road, white wings with ribbon windows along the car lane, from street views and photographs")
+    walk = box(X - 8.5, south + 0.5, X + 6, south + 35).difference(S.poly)
+    lane = Polygon([(X + 1, south + 40.6), (X + 90, south + 42), (X + 90, south + 55), (X + 3, south + 53)]).difference(S.poly.buffer(1.0))
+    model["pavement"] = [{"kind": "concrete", "rings": site_rings(S, g)} for g in getattr(lane, "geoms", [lane])]
+    model["pavement"] += [{"kind": "asphalt_red", "rings": site_rings(S, g)} for g in getattr(walk, "geoms", [walk])]
     return model
 
 

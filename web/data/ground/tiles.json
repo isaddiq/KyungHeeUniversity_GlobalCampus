@@ -1,0 +1,12 @@
+{
+  "rectangle_deg": [
+    127.0754042,
+    37.236186,
+    127.0881778,
+    37.2502445
+  ],
+  "tile_px": 512,
+  "levels": 5,
+  "version": "675410fa",
+  "source": "painted from ground.json, trees.json and the ground grid (scripts/build_ground_texture.py); illustrative materials"
+}

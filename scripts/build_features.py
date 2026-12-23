@@ -1,17 +1,15 @@
-"""Phases 4-5: buildings, circulation network, landcover and vegetation.
+"""Phases 4-5: buildings, circulation network, and landcover.
 
 Inputs : data/raw/osm_overpass.json, DTM/DSM crops, khu_official_campus_map.json, height_overrides.json
-Outputs (web/data/):
+Outputs (web/data/; the full buildings, roads and landcover layers go to data/model/, which is not published):
   boundary.geojson   campus boundary (OSM relation 11246784)
   buildings.geojson  every OSM building in the campus + ~600 m context, with height provenance
   roads.geojson      highway network (lines) + pedestrian areas, widths with provenance
   landcover.geojson  landuse / leisure / natural / parking polygons
   pois.geojson       entrances, bus stops, mapped peaks, mapped individual trees
-  trees.bin/.json    visual vegetation instances (NOT surveyed positions)
 """
 from __future__ import annotations
 
-import hashlib
 import math
 from collections import Counter
 
@@ -20,7 +18,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box, mapp
 from shapely.ops import polygonize, unary_union
 from shapely.prepared import prep
 
-from common import (CAMPUS_RELATION_ID, FEATURE_BBOX, RAW, WEB_DATA, haversine_m, read_json,
+from common import (CAMPUS_RELATION_ID, FEATURE_BBOX, MODEL_DATA, RAW, WEB_DATA, haversine_m, read_json, read_osm,
                     ring_area_m2, write_json)
 from dem import load
 
@@ -32,6 +30,7 @@ FLOOR_H_RES = 2.87   # m/floor: median height/levels of 160 OSM-documented build
 FLOOR_H_INST = 3.8   # m/floor: typical institutional storey height (assumption, labelled estimated)
 
 MAIN_DRIVE = {"way/764171420": 9.5, "way/164635797": 9.5}   # gate -> 사색의 광장 boulevard (photos: ~9-10 m, 2 wide lanes)
+NARROW_LANES = {"way/585696457"}  # the lane behind the Art & Design building, about 4.5 m wide in the aerial photograph
 ROAD_WIDTH_DEFAULT = {  # metres, carriageway/pavement width defaults by OSM class (estimated)
     "motorway": 24, "trunk": 20, "trunk_link": 8, "primary": 16, "primary_link": 7,
     "secondary": 12, "secondary_link": 7, "tertiary": 9, "tertiary_link": 6,
@@ -123,6 +122,12 @@ def rnd(g, nd=7):
     return {"type": m["type"], "coordinates": r(m["coordinates"])}
 
 
+def floor_level(z):
+    """Lowest ground under a footprint, ignoring a few edge samples that dip into a neighbouring road or lawn."""
+    low, tenth = float(z.min()), float(np.percentile(z, 10))
+    return tenth if tenth - low < 1.2 else low
+
+
 def interior_samples(g, step_m=5.0):
     pts = []
     for p in polys_of(g):
@@ -136,11 +141,6 @@ def interior_samples(g, step_m=5.0):
     return np.array(pts)
 
 
-def hash01(*vals):
-    h = hashlib.blake2b(repr(vals).encode(), digest_size=8).digest()
-    return int.from_bytes(h, "little") / 2 ** 64
-
-
 def parse_num(v):
     if v is None:
         return None
@@ -152,7 +152,7 @@ def parse_num(v):
 
 # ---------------------------------------------------------------------------
 def main():
-    osm = read_json(RAW / "osm_overpass.json")
+    osm = read_osm()
     official = read_json(ROOT_SCRIPTS / "khu_official_campus_map.json")
     overrides = read_json(ROOT_SCRIPTS / "height_overrides.json")["buildings"]
     planned = read_json(ROOT_SCRIPTS / "planned_buildings.json")["buildings"]
@@ -197,12 +197,15 @@ def main():
         if g is None or g.is_empty or not g.intersects(clip):
             continue
         oid = f"{el['type']}/{el['id']}"
+        redrawn = (overrides.get(oid) or {}).get("footprint")
+        if redrawn:                      # outline traced from the aerial photograph where the OSM one is displaced
+            g = Polygon(redrawn["ring"])
         area = geom_area_m2(g)
         rp = g.representative_point()
         in_campus = campus_prep.contains(rp)
         pts = interior_samples(g, 4.0 if area < 3000 else 6.0)
         gz = dtm.sample(pts[:, 0], pts[:, 1])
-        gmin, gmax, gmean = float(gz.min()), float(gz.max()), float(gz.mean())
+        gmin, gmax, gmean = floor_level(gz), float(gz.max()), float(gz.mean())
         adjusted = np.any(np.abs(gz - dtm_raw.sample(pts[:, 0], pts[:, 1])) > 0.01)
 
         levels = parse_num(t.get("building:levels"))
@@ -269,7 +272,7 @@ def main():
             **({"levels_source": levels_source} if levels_source else {}),
             "roof_shape": t.get("roof:shape") or "flat (not mapped; LOD1)",
             "start_date": t.get("start_date"),
-            "footprint_source": "OpenStreetMap (" + oid + ")" + (f", source={t['source']}" if t.get("source") else ""),
+            "footprint_source": redrawn["source"] if redrawn else "OpenStreetMap (" + oid + ")" + (f", source={t['source']}" if t.get("source") else ""),
         }
         bfeats.append({"type": "Feature", "geometry": rnd(g), "properties": props})
         bgeoms.append(g)
@@ -279,7 +282,7 @@ def main():
         g = Polygon(pb["ring"])
         rp = g.representative_point()
         gz = dtm.sample(*interior_samples(g, 4.0).T)
-        gmin = float(gz.min())
+        gmin = floor_level(gz)
         height = pb["ground_floor_m"] + pb["roof_above_ground_floor_m"] - gmin
         status_count["estimated"] += 1
         bfeats.append({"type": "Feature", "geometry": rnd(g), "properties": {
@@ -312,12 +315,12 @@ def main():
                     overlaps.append({"a": bfeats[i]["properties"]["id"], "b": bfeats[int(j)]["properties"]["id"], "area_m2": round(a, 1)})
     bfeats.sort(key=lambda f: (not f["properties"]["in_campus"], f["properties"]["official_no"] or 999,
                                f["properties"]["name_ko"] is None, f["properties"]["name_ko"] or "", f["properties"]["id"]))
-    write_json(WEB_DATA / "buildings.geojson", {"type": "FeatureCollection", "features": bfeats}, compact=True)
+    write_json(MODEL_DATA / "buildings.geojson", {"type": "FeatureCollection", "features": bfeats}, compact=True)
     n_campus = sum(f["properties"]["in_campus"] for f in bfeats)
     print(f"buildings: {len(bfeats)} total, {n_campus} in campus; height status {dict(status_count)}; overlaps {len(overlaps)}")
 
     # ---------------- roads ----------------
-    rfeats, road_buffers = [], []
+    rfeats = []
     for el in els:
         t = el.get("tags", {})
         if el["type"] != "way" or "highway" not in t:
@@ -351,7 +354,7 @@ def main():
                 width = MAIN_DRIVE[oid]
             elif t.get("service") == "parking_aisle":
                 width = 5.5
-            elif t.get("oneway") == "yes":
+            elif t.get("oneway") == "yes" or oid in NARROW_LANES:
                 width = 4.5
             else:
                 width = 6.5
@@ -369,13 +372,11 @@ def main():
             if part.geom_type not in ("LineString", "Polygon") or part.is_empty:
                 continue
             rfeats.append({"type": "Feature", "geometry": rnd(part), "properties": dict(props)})
-            if t.get("tunnel") not in ("yes", "building_passage"):
-                road_buffers.append(part.buffer((width / 2 + 1.0) / M_PER_DLON))
-    write_json(WEB_DATA / "roads.geojson", {"type": "FeatureCollection", "features": rfeats}, compact=True)
+    write_json(MODEL_DATA / "roads.geojson", {"type": "FeatureCollection", "features": rfeats}, compact=True)
     print("roads:", len(rfeats), Counter(f["properties"]["highway"] for f in rfeats).most_common(8))
 
     # ---------------- landcover ----------------
-    lfeats, veg_polys, no_tree_polys = [], [], []
+    lfeats = []
     for el in els:
         t = el.get("tags", {})
         if "building" in t or el["type"] not in ("way", "relation"):
@@ -402,17 +403,12 @@ def main():
                  "source": "OpenStreetMap"}
         for part in polys_of(g):
             lfeats.append({"type": "Feature", "geometry": rnd(part), "properties": dict(props)})
-        if cls == "forest":
-            veg_polys.append(g)
-        elif cls in ("sport", "parking", "water", "plaza", "construction", "cemetery", "farmland", "golf"):
-            no_tree_polys.append(g)
-    no_tree_polys += [Polygon(pb["site_ring"]) for pb in planned if pb.get("site_ring")]   # paved construction sites
     # draw order: large areas first
     order = {"residential": 0, "industrial": 0, "school": 0, "farmland": 1, "cemetery": 1, "golf": 1,
              "construction": 1, "park": 2, "forest": 3, "scrub": 3, "grass": 4, "garden": 5, "sport": 6,
              "parking": 6, "plaza": 6, "water": 7}
     lfeats.sort(key=lambda f: order.get(f["properties"]["class"], 5))
-    write_json(WEB_DATA / "landcover.geojson", {"type": "FeatureCollection", "features": lfeats}, compact=True)
+    write_json(MODEL_DATA / "landcover.geojson", {"type": "FeatureCollection", "features": lfeats}, compact=True)
     print("landcover:", len(lfeats), Counter(f["properties"]["class"] for f in lfeats).most_common())
 
     # ---------------- POIs ----------------
@@ -432,83 +428,6 @@ def main():
                                       "ele_osm": parse_num(t.get("ele")), "dtm_m": round(g_dtm, 2),
                                       "in_campus": campus_prep.contains(Point(lon, lat))}})
     write_json(WEB_DATA / "pois.geojson", {"type": "FeatureCollection", "features": pfeats}, compact=True)
-
-    # ---------------- vegetation (visual approximation) ----------------
-    bld_union = unary_union([g.buffer(5 / M_PER_DLON) for g in bgeoms])
-    bld_far = prep(unary_union([g.buffer(22 / M_PER_DLON) for g in bgeoms]))
-    bld_near = prep(bld_union)
-    roads_u = prep(unary_union(road_buffers)) if road_buffers else None
-    veg_u = prep(unary_union(veg_polys)) if veg_polys else None
-    notree_u = prep(unary_union(no_tree_polys)) if no_tree_polys else None
-    spacing = 10.0
-    dx, dy = spacing / M_PER_DLON, spacing / M_PER_DLAT
-    trees = []
-    src_counter = Counter()
-    west, south, east, north = FEATURE_BBOX["west"], FEATURE_BBOX["south"], FEATURE_BBOX["east"], FEATURE_BBOX["north"]
-    xs = np.arange(west, east, dx)
-    ys = np.arange(south, north, dy)
-    for iy, y in enumerate(ys):
-        for ix, x in enumerate(xs):
-            jx = x + (hash01(ix, iy, 1) - 0.5) * dx * 0.9
-            jy = y + (hash01(ix, iy, 2) - 0.5) * dy * 0.9
-            chm = float(dsm.sample(jx, jy) - dtm_raw.sample(jx, jy))
-            p = Point(jx, jy)
-            in_veg = veg_u is not None and veg_u.contains(p)
-            if not in_veg and chm < 3.5:
-                continue
-            if notree_u is not None and notree_u.contains(p):
-                continue
-            if roads_u is not None and roads_u.contains(p):
-                continue
-            if bld_near.contains(p):
-                continue
-            if not in_veg and bld_far.contains(p):
-                continue  # DSM-DTM near buildings is contaminated by the buildings themselves
-            keep = 0.85 if in_veg else (0.55 if chm < 6 else 0.8)
-            if hash01(ix, iy, 3) > keep:
-                continue
-            th = float(np.clip(chm * 1.4 + 5.0, 6.0, 19.0)) * (0.8 + 0.4 * hash01(ix, iy, 4))
-            ground = float(dtm.sample(jx, jy))
-            trees.append((jx - west, jy - south, ground, th, 1 if in_veg else 0))
-            src_counter["osm_wood" if in_veg else "chm"] += 1
-    # OSM-mapped individual trees (natural=tree) and tree rows (natural=tree_row, sampled every 7 m): real positions
-    mapped = []
-    for el in els:
-        t = el.get("tags", {})
-        if el["type"] == "node" and t.get("natural") == "tree":
-            pts_ = [(el["lon"], el["lat"])]
-        elif el["type"] == "way" and t.get("natural") == "tree_row" and el.get("geometry"):
-            ln = LineString([(q["lon"], q["lat"]) for q in el["geometry"]])
-            n_ = max(1, int(ln.length * M_PER_DLON / 7.0))
-            pts_ = [ln.interpolate(k / n_, normalized=True).coords[0] for k in range(n_ + 1)]
-        else:
-            continue
-        hh = parse_num(t.get("height")) or 9.0
-        for k_, (lon_, lat_) in enumerate(pts_):
-            mapped.append((lon_ - west, lat_ - south, float(dtm.sample(lon_, lat_)), float(hh) * (0.9 + 0.2 * hash01(el["id"] % 100000, k_, 5))))
-    sites = prep(unary_union([Polygon(pb["site_ring"]) for pb in planned if pb.get("site_ring")]))
-    mapped = [q for q in mapped if not sites.contains(Point(q[0] + west, q[1] + south))]
-    if mapped:
-        mp = np.array([[q[0] * M_PER_DLON, q[1] * M_PER_DLAT] for q in mapped])
-        def far_from_mapped(tr):
-            x, y = tr[0] * M_PER_DLON, tr[1] * M_PER_DLAT
-            return float(np.min(np.hypot(mp[:, 0] - x, mp[:, 1] - y))) > 4.0
-        trees = [tr for tr in trees if far_from_mapped(tr)]
-    src_counter["osm_mapped_tree"] = len(mapped)
-    trees = [(*q, 2) for q in mapped] + trees
-    arr = np.array([t[:4] for t in trees], dtype="<f4")
-    arr.tofile(WEB_DATA / "trees.bin")
-    write_json(WEB_DATA / "trees.json", {
-        "count": len(trees), "origin_lon": west, "origin_lat": south,
-        "layout": "float32 LE x4 per tree: dlon_deg, dlat_deg (from origin), ground_orthometric_m, tree_height_m",
-        "status": "VISUAL APPROXIMATION - not surveyed tree positions, except the first 'mapped_count' entries, which are OSM-mapped trees (natural=tree / tree_row) at their mapped positions (heights estimated)",
-        "mapped_count": len(mapped),
-        "method": ("Jittered 10 m grid. A grid point becomes a tree when it lies in an OSM natural=wood/"
-                   "landuse=forest polygon, or where canopy height (Copernicus DSM - FABDEM DTM) >= 3.5 m; "
-                   "excluded within 5 m of buildings (22 m for canopy-derived points), on roads, pitches, "
-                   "parking and water. Heights are scaled from canopy height and randomised for display."),
-        "by_source": dict(src_counter)})
-    print("trees:", len(trees), dict(src_counter))
 
     write_json(RAW / "qa_features.json", {"overlaps": overlaps, "height_status": dict(status_count),
                                           "osm_timestamp": osm_date, "retrieved": retrieved,

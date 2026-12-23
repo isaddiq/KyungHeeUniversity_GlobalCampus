@@ -1,15 +1,15 @@
-// Camera modes: orbit, pan/zoom, first-person walk, free fly, top-down, terrain-following,
+// Camera modes: orbit, pan/zoom, third-person walk (actors.js), free fly, top-down, terrain-following,
 // reset-to-campus and focus-on-building. The camera is never allowed below the DTM surface.
 const Cesium = window.Cesium;
 const { Math: CMath, Cartesian3, Cartographic, HeadingPitchRange, BoundingSphere } = Cesium;
 
 export const MODES = {
-  orbit: "Orbit", pan: "Pan / zoom", walk: "First-person walk", fly: "Fly-through",
+  orbit: "Orbit", pan: "Pan / zoom", walk: "Walk", fly: "Fly-through",
   follow: "Terrain-following", top: "Top-down",
 };
 
 export class CameraController {
-  constructor(viewer, dem, layers, home, onMode = () => {}, { bounds = null, walkStart = null } = {}) {
+  constructor(viewer, dem, layers, home, onMode = () => {}, { bounds = null, walkStart = null, player = null } = {}) {
     this.viewer = viewer;
     this.scene = viewer.scene;
     this.camera = viewer.camera;
@@ -20,11 +20,12 @@ export class CameraController {
     this.onMode = onMode;
     this.mode = "orbit";
     this.bounds = bounds;       // {west,south,east,north}: the diorama the camera must stay over
-    this.walkStart = walkStart; // {lon,lat,heading}: main gate approach
+    this.walkStart = walkStart; // {lon,lat,heading}: just inside the main gate
+    this.player = player;       // third-person walker (actors.js)
+    this.stick = { x: 0, y: 0 }; // on-screen joystick, -1..1
     this.keys = new Set();
-    this.speed = { walk: 1.6, fly: 40, follow: 30 };
+    this.speed = { fly: 40, follow: 30 };
     this.followAGL = 60;
-    this.eye = 1.7;
     this.lastT = performance.now();
     this.look = { dx: 0, dy: 0 };
     this.homeSphere = new BoundingSphere(
@@ -39,13 +40,16 @@ export class CameraController {
     addEventListener("keydown", (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       this.keys.add(e.code);
+      if (this.mode === "walk" && !e.repeat && !e.ctrlKey && !e.metaKey) this.walkKey(e.code);
       if (this.isFree() && ["Space", "ArrowUp", "ArrowDown"].includes(e.code)) e.preventDefault();
       if (e.code === "Escape" && this.isFree()) this.setMode("orbit");
     });
     addEventListener("keyup", (e) => this.keys.delete(e.code));
     addEventListener("blur", () => this.keys.clear());
     canvas.addEventListener("click", () => {
-      if (this.isFree() && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+      if (!this.isFree() || matchMedia("(pointer: coarse)").matches) return;
+      if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.()?.catch?.(() => {});
+      else if (this.mode === "walk") this.player?.act("punch");
     });
     document.addEventListener("mousemove", (e) => {
       if (this.isFree() && document.pointerLockElement === canvas) {
@@ -63,7 +67,7 @@ export class CameraController {
       if (!this.isFree()) return;
       e.preventDefault();
       const f = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-      if (this.mode === "walk") this.speed.walk = CMath.clamp(this.speed.walk * f, 0.5, 15);
+      if (this.mode === "walk") { if (this.player) this.player.dist = CMath.clamp(this.player.dist / f, 2, 14); }
       else if (this.mode === "follow" && e.shiftKey) this.followAGL = CMath.clamp(this.followAGL * f, 5, 600);
       else this.speed[this.mode] = CMath.clamp(this.speed[this.mode] * f, 2, 600);
       this.onMode(this.mode, this.status());
@@ -112,10 +116,29 @@ export class CameraController {
     }
   }
 
-  setMode(mode) {
+  /** Keys of the walk that are not movement: actions, dances and the view. */
+  walkKey(code) {
+    if (code === "KeyV" && this.player) { this.player.first = !this.player.first; this.onMode(this.mode, this.status()); }
+    else if (code === "KeyE" && this.player) { if (!this.player.ride()) this.onMode(this.mode, "There is no room for a car here. Walk to an open spot and press E again."); }
+    else if (code === "KeyC" && this.player?.driving) this.player.car.restyle();
+    else this.player?.key(code);
+  }
+
+  /** start: optional {lon, lat, heading} for the walk; without it the walk begins at the main gate. */
+  setMode(mode, start = null) {
     const prev = this.mode;
     this.mode = mode;
     this.flying = false;
+    if (mode !== "walk" && this.fov) { this.camera.frustum.fov = this.fov; this.fov = 0; }
+    if (prev === "walk" && mode !== "walk") {
+      const p = this.player;
+      p?.stop();
+      if (p && (mode === "orbit" || mode === "pan")) {              // step back and up, the walker's spot in the middle
+        this.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+        this.camera.flyToBoundingSphere(new BoundingSphere(Cartesian3.fromDegrees(p.lon, p.lat, p.z + 2), 6),
+          { offset: new HeadingPitchRange(p.yaw, CMath.toRadians(-28), 90), duration: 1.2 });
+      }
+    }
     if (document.pointerLockElement && !this.isFree()) document.exitPointerLock?.();
     this.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
     this.ssc.enableTilt = true;
@@ -130,24 +153,11 @@ export class CameraController {
       const c = this.camera.positionCartographic;
       const lon = CMath.toDegrees(c.longitude), lat = CMath.toDegrees(c.latitude);
       if (mode === "walk") {
-        // close to the ground: drop where the camera looks; otherwise start at the main gate
-        const agl = c.height - this.groundEll(lon, lat);
-        let target = agl < 400 ? this.pickCenterGround() : null;
-        let heading = this.camera.heading;
-        if (target && this.bounds && !this.inBounds(CMath.toDegrees(target.longitude), CMath.toDegrees(target.latitude), -30)) target = null;
-        if (!target && this.walkStart) {
-          target = Cartographic.fromDegrees(this.walkStart.lon, this.walkStart.lat);
-          heading = this.walkStart.heading;
-        }
-        target ??= Cartographic.fromDegrees(this.home.lon, this.home.lat);
-        const tl = CMath.toDegrees(target.longitude), tt = CMath.toDegrees(target.latitude);
-        const h = this.groundEll(tl, tt) + this.eye;
-        this.camera.flyTo({
-          destination: Cartesian3.fromDegrees(tl, tt, h),
-          orientation: { heading, pitch: CMath.toRadians(2), roll: 0 }, duration: 2.2,
-          complete: () => { this.flying = false; }, cancel: () => { this.flying = false; },
-        });
-        this.flying = true;
+        const w = start ?? this.walkStart ?? { lon: this.home.lon, lat: this.home.lat, heading: 0 };
+        this.camera.cancelFlight();
+        this.fov ||= this.camera.frustum.fov;
+        this.camera.frustum.fov = CMath.toRadians(72);              // a wider view for walking
+        this.player?.start(w.lon, w.lat, w.heading);
       } else if (mode === "follow") {
         const agl = c.height - this.groundEll(lon, lat);
         this.followAGL = CMath.clamp(agl, 15, 400);
@@ -160,7 +170,8 @@ export class CameraController {
   }
 
   status() {
-    if (this.mode === "walk") return `Walk ${this.speed.walk.toFixed(1)} m/s · WASD move · mouse look · Shift run · wheel speed · Esc exit`;
+    if (this.mode === "walk" && this.player?.driving) return "W accelerates · S brakes and reverses · A/D steer · Shift goes faster · Space handbrake · E gets out · Esc leaves";
+    if (this.mode === "walk") return "WASD or arrows walk · Shift runs · E gets you a car · click the view, then move the mouse to look · wheel changes the distance · Esc leaves";
     if (this.mode === "fly") return `Fly ${this.speed.fly.toFixed(0)} m/s · WASD move · Q/E down/up · mouse look · wheel speed · Esc exit`;
     if (this.mode === "follow") return `Terrain-following ${this.followAGL.toFixed(0)} m AGL · WASD · Q/E or Shift+wheel altitude · Esc exit`;
     if (this.mode === "orbit") return "Orbit: left-drag rotate around view centre · right/Shift-drag pan · wheel zoom";
@@ -206,9 +217,21 @@ export class CameraController {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastT) / 1000);
     this.lastT = now;
-    const cam = this.camera;
+    const cam = this.camera, k = this.keys;
+    const run = k.has("ShiftLeft") || k.has("ShiftRight");
+    let fwd = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
+    let side = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+    if (this.mode === "walk") {                                       // the walker carries its own camera
+      if (!this.player) return;
+      const { dx, dy } = this.look, { x, y } = this.stick;
+      this.look.dx = this.look.dy = 0;
+      let turn = (k.has("ArrowRight") ? 1 : 0) - (k.has("ArrowLeft") ? 1 : 0);
+      if (this.player.driving) { side = CMath.clamp(side + turn, -1, 1); turn = 0; }
+      if (x || y) { side = x; fwd = y; }
+      this.player.tick(dt, { fwd, side, run: run || (!this.player.driving && Math.hypot(x, y) > 0.92), brake: k.has("Space"), dx: dx + turn * 620 * dt, dy });
+      return;
+    }
     if (this.isFree() && !this.flying) {
-      const k = this.keys;
       // look
       const sens = 0.0022;
       if (this.look.dx || this.look.dy) {
@@ -219,33 +242,22 @@ export class CameraController {
       }
       if (k.has("ArrowLeft")) cam.setView({ orientation: { heading: cam.heading - 1.2 * dt, pitch: cam.pitch, roll: 0 } });
       if (k.has("ArrowRight")) cam.setView({ orientation: { heading: cam.heading + 1.2 * dt, pitch: cam.pitch, roll: 0 } });
-      const fwd = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
-      const side = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
       const up = (k.has("KeyE") || k.has("Space") ? 1 : 0) - (k.has("KeyQ") ? 1 : 0);
-      const run = k.has("ShiftLeft") || k.has("ShiftRight") ? 3.5 : 1;
+      const fast = run ? 3.5 : 1;
       const carto = cam.positionCartographic;
       let lon = CMath.toDegrees(carto.longitude), lat = CMath.toDegrees(carto.latitude), h = carto.height;
       const hd = cam.heading;
       const mLat = 1 / 110950, mLon = 1 / (111320 * Math.cos(carto.latitude));
-      if (this.mode === "walk" || this.mode === "follow") {
-        const v = (this.mode === "walk" ? this.speed.walk : this.speed.follow) * run * dt;
+      if (this.mode === "follow") {
+        const v = this.speed.follow * fast * dt;
         const de = (Math.sin(hd) * fwd + Math.cos(hd) * side) * v;
         const dn = (Math.cos(hd) * fwd - Math.sin(hd) * side) * v;
-        let nlon = lon + de * mLon, nlat = lat + dn * mLat;
-        if (this.mode === "walk" && this.layers.insideBuilding(nlon, nlat) && !this.layers.insideBuilding(lon, lat)) {
-          nlon = lon; nlat = lat; // building footprints block walking
-        }
-        [lon, lat] = this.clampToBounds(nlon, nlat, -3); // stay on the diorama
-        if (this.mode === "follow") {
-          this.followAGL = CMath.clamp(this.followAGL + up * 40 * dt * run, 5, 800);
-          const target = this.groundEll(lon, lat) + this.followAGL;
-          h = h + (target - h) * Math.min(1, dt * 4);
-        } else {
-          h = this.groundEll(lon, lat) + this.eye;
-        }
-        if (fwd || side || up || this.mode === "walk") cam.setView({ destination: Cartesian3.fromDegrees(lon, lat, h), orientation: { heading: cam.heading, pitch: cam.pitch, roll: 0 } });
+        [lon, lat] = this.clampToBounds(lon + de * mLon, lat + dn * mLat, -3); // stay on the diorama
+        this.followAGL = CMath.clamp(this.followAGL + up * 40 * dt * fast, 5, 800);
+        h += (this.groundEll(lon, lat) + this.followAGL - h) * Math.min(1, dt * 4);
+        if (fwd || side || up) cam.setView({ destination: Cartesian3.fromDegrees(lon, lat, h), orientation: { heading: cam.heading, pitch: cam.pitch, roll: 0 } });
       } else if (this.mode === "fly") {
-        const v = this.speed.fly * run * dt;
+        const v = this.speed.fly * fast * dt;
         const move = new Cartesian3();
         if (fwd) Cartesian3.add(move, Cartesian3.multiplyByScalar(cam.direction, fwd * v, new Cartesian3()), move);
         if (side) Cartesian3.add(move, Cartesian3.multiplyByScalar(cam.right, side * v, new Cartesian3()), move);
@@ -257,12 +269,12 @@ export class CameraController {
     const c = cam.positionCartographic;
     let lon = CMath.toDegrees(c.longitude), lat = CMath.toDegrees(c.latitude);
     const g = this.groundEll(lon, lat);
-    const minH = g + (this.mode === "walk" ? this.eye : 2.0);
+    const minH = g + 2.0;
     const margin = this.isFree() ? -3 : 2500;
     const out = !this.inBounds(lon, lat, margin);
     if (out) [lon, lat] = this.clampToBounds(lon, lat, margin);
     const maxH = g + 7000;
-    if ((c.height < minH - 0.01 && this.mode !== "walk") || out || c.height > maxH) {
+    if (c.height < minH - 0.01 || out || c.height > maxH) {
       const hh = CMath.clamp(c.height, minH, maxH);
       cam.setView({ destination: Cartesian3.fromDegrees(lon, lat, hh), orientation: { heading: cam.heading, pitch: cam.pitch, roll: cam.roll } });
     }

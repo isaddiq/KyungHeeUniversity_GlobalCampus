@@ -16,8 +16,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
+MODEL_DATA = ROOT / "data" / "model"      # full feature layers: pipeline inputs, not published with the site
 WEB_DATA = ROOT / "web" / "data"
 RAW.mkdir(parents=True, exist_ok=True)
+MODEL_DATA.mkdir(parents=True, exist_ok=True)
 WEB_DATA.mkdir(parents=True, exist_ok=True)
 
 USER_AGENT = "khu-global-campus-digital-twin/1.0 (static research pipeline)"
@@ -142,3 +144,19 @@ if __name__ == "__main__":
     print("terrain bbox", TERRAIN_BBOX)
     print("campus centre EPSG:5186", to_epsg5186(127.0813337, 37.2424001))
     print("env", os.name)
+
+
+def read_osm():
+    """Raw Overpass data with the street alignments of street_fixes.json applied."""
+    osm = read_json(RAW / "osm_overpass.json")
+    fixes = read_json(ROOT / "scripts" / "street_fixes.json")["ways"]
+    mx, my = 111_320.0 * math.cos(math.radians(37.2424)), 110_950.0
+    ways = {f"way/{e['id']}": e for e in osm["elements"] if e["type"] == "way"}
+    for oid, fix in fixes.items():
+        geometry = [{"lon": round(127.08 + x / mx, 7), "lat": round(37.2424 + y / my, 7)} for x, y in fix["xy"]]
+        if oid in ways:
+            ways[oid]["geometry"] = geometry
+            ways[oid].get("tags", {}).update(fix.get("tags", {}))
+        else:
+            osm["elements"].append({"type": "way", "id": int(oid.split("/")[1]), "tags": fix["tags"], "geometry": geometry})
+    return osm

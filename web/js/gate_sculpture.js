@@ -1,9 +1,9 @@
 import { STY, hex } from "./mesh.js";
 
-const MARBLE = hex("#ddd3c0");
-const LINEN = hex("#d3c6af");
-const HAIR = hex("#c8b9a2");
-const CARVING = hex("#d4c9b5");
+const MARBLE = hex("#e6e3dc");
+const LINEN = hex("#d8d4cb");
+const HAIR = hex("#cbc6bb");
+const CARVING = hex("#dddad3");
 const DARK_BRONZE = hex("#555042");
 const BRONZE = hex("#827451");
 const add = (a, b) => a.map((v, i) => v + b[i]);
@@ -33,6 +33,9 @@ class Carving {
   }
 
   sweep(rows, col = MARBLE, segments = 10, folds = 0) {
+    // sides by real size: a finger needs three, a torso keeps its folds (the statues stand 10-20 m up)
+    const r = Math.max(...rows.map((row) => row[3])) * this.scale;
+    segments = r < 0.03 ? 3 : r < 0.09 ? Math.min(segments, 4) : r < 0.2 ? Math.min(segments, 6) : segments;
     const centers = rows.map((row) => row.slice(0, 3));
     const last = rows.length - 1;
     const tangent = (i) => unit(sub(centers[Math.min(i + 1, last)], centers[Math.max(i - 1, 0)]));
@@ -62,7 +65,7 @@ class Carving {
         mesh.tri(ids[i][k], ids[i + 1][j], ids[i + 1][k]);
       }
     }
-    for (const i of [0, last]) {
+    if (r > 0.03) for (const i of [0, last]) {
       const normal = mul(tangent(i), i === 0 ? -1 : 1);
       const cap = vertex(centers[i], normal);
       const rim = ids[i];

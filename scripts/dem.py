@@ -1,4 +1,4 @@
-"""Bilinear DEM sampler over the PixelIsPoint crops written by build_terrain.py."""
+"""Ground sampler: the raw 30 m DEM crops (build_terrain.py) and the corrected campus ground (campus_terrain.py)."""
 from __future__ import annotations
 
 import numpy as np
@@ -26,26 +26,25 @@ class Grid:
                 + z[y0 + 1, x0] * (1 - tx) * ty + z[y0 + 1, x0 + 1] * tx * ty)
 
 
-class Conditioned(Grid):
-    """DTM with the estimated ground grades from terrain_mods.py applied."""
+class Conditioned:
+    """Corrected campus ground (campus_terrain.py) with the local grades of terrain_mods.py on top."""
 
-    def __init__(self, arr, meta, cond):
-        super().__init__(arr, meta)
-        self.cond = cond
+    def __init__(self, ground, cond):
+        self.ground, self.cond = ground, cond
 
     def sample(self, lon, lat):
-        return self.cond(lon, lat, super().sample(lon, lat))
+        z = self.ground.sample(lon, lat)
+        return self.cond(lon, lat, z) if self.cond else z
 
 
 def load(raw: bool = False):
-    """(dtm, dsm). By default the DTM includes the local terrain conditioning (web/data/terrain/terrain_mods.json);
+    """(dtm, dsm). By default dtm is the ground the viewer shows (campus_terrain.py + terrain_mods.py);
     raw=True returns the untouched FABDEM crop (accuracy checks)."""
     meta = read_json(RAW / "crop_meta.json")
     dsm = Grid(np.load(RAW / "dsm_crop.npy"), meta)
     arr = np.load(RAW / "dtm_crop.npy")
     if not raw:
         from terrain_mods import load_conditioner
-        cond = load_conditioner()
-        if cond is not None:
-            return Conditioned(arr, meta, cond), dsm
+        from campus_terrain import CampusGround
+        return Conditioned(CampusGround(Grid(arr, meta)), load_conditioner()), dsm
     return Grid(arr, meta), dsm

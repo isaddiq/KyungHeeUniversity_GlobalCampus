@@ -1,8 +1,15 @@
 # raw downloads (large; re-create with scripts/run_all.py)
 data/raw/
+
+# full building, road and landcover layers: only the scripts read them, and build_features.py writes them again
+data/model/
+
+# Python
 __pycache__/
 *.pyc
 .venv/
+venv/
+
 .DS_Store
 Thumbs.db
 
@@ -15,7 +22,22 @@ debug.log
 
 # local editor / agent settings
 .vscode/
-.claude/settings.local.json
+.idea/
+.claude/
+.playwright-mcp/
+
+# keys and passwords
+.env
+.env.*
+
+# temporary files, screenshots saved in the project root, the site's own GLB export, Blender files
+*.tmp
+*.bak
+/*.png
+/*.jpg
+khu_global_campus.glb
+*.blend
+*.blend1
 
 # documentation, screenshots and benchmark output (kept local)
 docs/

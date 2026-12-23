@@ -12,6 +12,7 @@ export const STY = {
   ENGINEERING_WING: 25, FOREIGN_LANGUAGES_WINDOWS: 26, ELECTRONICS_BRICK: 27,
   WOOJUNGWON_WINDOWS: 28, WOOJUNGWON_GLASS: 29,
   DORM_WINDOWS: 30,
+  FINS: 35, ROWS: 36, GRID: 37, SLITS: 38,
   LEAF: 31, BLOSSOM: 32, BARK: 33, BARK_CHERRY: 34,
 };
 
@@ -83,9 +84,15 @@ float fontPixel(float g, float row, float px) {   // row 0 = top
   return mod(floor(bits / exp2(4.0 - px)), 2.0);
 }
 vec3 glass(vec3 n, vec3 toEye, float var) {
-  float fres = pow(1.0 - max(dot(n, toEye), 0.0), 3.0);
-  vec3 g = mix(vec3(0.13, 0.18, 0.23), vec3(0.20, 0.27, 0.33), var);
-  return mix(g, vec3(0.62, 0.70, 0.78), clamp(0.18 + fres * 0.75, 0.0, 0.9));
+  // what the pane mirrors: pale horizon and blue sky above an uneven tree line, dark ground below it
+  vec3 up = czm_viewRotation * vec3(-0.4800, 0.6352, 0.6052);       // zenith of the campus
+  vec3 r = reflect(-toEye, normalize(n + (var - 0.5) * 0.035));      // no two panes are perfectly parallel
+  float e = dot(r, up) + 0.05 * sin(dot(r, czm_viewRotation * vec3(-0.80, -0.60, 0.0)) * 23.0 + var * 2.0);
+  vec3 sky = mix(vec3(0.80, 0.87, 0.92), vec3(0.42, 0.59, 0.80), clamp(e * 1.6, 0.0, 1.0));
+  vec3 mirror = mix(vec3(0.24, 0.30, 0.22), sky, smoothstep(0.02, 0.10, e));
+  float fres = 0.20 + 0.75 * pow(1.0 - max(dot(n, toEye), 0.0), 3.0);
+  vec3 room = var > 0.72 ? vec3(0.50, 0.50, 0.46) : mix(vec3(0.07, 0.10, 0.12), vec3(0.16, 0.20, 0.22), var);   // some blinds are drawn
+  return mix(room, mirror, clamp(fres, 0.0, 0.9));
 }
 vec3 ashlar(vec3 base, float u, float h) {
   float row = floor(h / 0.8);
@@ -165,9 +172,12 @@ void main() {
     float bww = L / nb;
     float wx = (fract(u / bww) - 0.5) * bww;
     float hw = min(0.3 * bww, 1.4);
-    if (abs(wx) < hw && h > 0.4 && h < H - 3.2) {
-      col = glass(n, toEye, hash(vec2(floor(u / bww), 2.0)));
-      if (abs(wx) < 0.05 || abs(fract((h - 0.4) / 3.6) - 0.0) < 0.02 || hw - abs(wx) < 0.09) col = vec3(0.24, 0.23, 0.22);
+    float fy = mod(h, fh), lv = floor(h / fh);
+    if (abs(wx) < hw + 0.16 && fy > 0.74 && fy < fh - 0.84 && h < H - 3.2) col = base * 0.97;
+    bool door = lv < 0.5 && abs(u - L * 0.5) < bww * 1.5;                 // three glazed doors in the middle
+    if (abs(wx) < hw && (fy > 0.9 || door) && fy < fh - 1.0 && h < H - 3.2) {
+      col = glass(n, toEye, hash(vec2(floor(u / bww), lv + 2.0)));
+      if (abs(wx) < 0.05 || abs(fy - fh * 0.55) < 0.05 || hw - abs(wx) < 0.09 || fy < 0.98 && !door || fh - 1.08 < fy) col = vec3(0.24, 0.23, 0.22);
       spec = 0.5; shin = 60.0;
     }
     col *= 0.86;                                   // portico shade
@@ -175,7 +185,7 @@ void main() {
     col = ashlar(base, u, h);
     float cx = u - L * 0.5;
     float hw = min(L * 0.22, 2.8);
-    float y0 = H * 0.2, y1 = H * 0.72;
+    float y0 = H * 0.09, y1 = H * 0.70;
     bool win = abs(cx) < hw && h > y0 && h < y1;
     if (win && h > y1 - hw) win = length(vec2(cx, h - (y1 - hw))) < hw;
     if (abs(cx) < hw + 0.45 && h > y0 - 0.4 && h < y1 + 0.45 && !win) {
@@ -186,9 +196,9 @@ void main() {
       col = glass(n, toEye, 0.4);
       vec2 mg = fract(vec2(cx / 0.9, (h - y0) / 1.2));
       if (min(mg.x, 1.0 - mg.x) < 0.05 || min(mg.y, 1.0 - mg.y) < 0.04) col = vec3(0.25, 0.24, 0.22);
+      if (abs(h - y1 + hw) < 0.11) col = vec3(0.42, 0.16, 0.15);
       spec = 0.5; shin = 60.0;
     }
-    if (h < y0 - 0.9 && h > 0.6 && abs(abs(cx) - L * 0.3) < 0.6 && fract(h / 3.0) > 0.25) col = glass(n, toEye, 0.2);
   } else if (sty == 15.0) {                       // obelisk shaft with vertical inscription
     col = base * (0.95 + 0.05 * vnoise(vec2(u, h) * 2.0));
     float Lf = L * 0.25, uf = mod(u, Lf);           // 4 faces
@@ -299,7 +309,7 @@ void main() {
     col = base * (y < 0.42 || h > H - 0.62 ? 1.04 : 0.96);
     if (h < max(gl, 0.0) + 0.25) col = base * 0.78;
     else if (h < H - 0.65 && L > 3.3 && abs(x) < halfWindow && y > 0.75 && y < fh - 0.68) {
-      col = mix(glass(n, toEye, hash(vec2(floor(u / bay), floor(h / fh)))), vec3(0.15, 0.24, 0.22), 0.56);
+      col = mix(glass(n, toEye, hash(vec2(floor(u / bay), floor(h / fh)))), vec3(0.15, 0.24, 0.22), 0.24);
       if (halfWindow - abs(x) < 0.06 || y - 0.75 < 0.06 || fh - 0.68 - y < 0.06 ||
           abs(fract(x / 1.0 + 0.5) - 0.5) < 0.035 || abs(y - fh * 0.62) < 0.035) col *= 0.45;
       spec = 0.45; shin = 50.0;
@@ -317,7 +327,7 @@ void main() {
     float lowestBand = bw > 5.0 ? -fh : 0.0;
     if (L > 2.0 && h > gl + 0.07 && h > lowestBand && h < H - 0.67 && y > lo && clip < 0.02) {
       float var = hash(vec2(floor(u / bay), floor(h / fh)));
-      col = mix(glass(n, toEye, var), vec3(0.17, 0.30, 0.31), 0.58);
+      col = mix(glass(n, toEye, var), vec3(0.17, 0.30, 0.31), 0.24);
       float panes = bw > 5.0 ? 5.0 : 3.0;
       float mullion = abs(fract((x + hw) * panes / (2.0 * hw) + 0.5) - 0.5);
       if (clip > -0.08 || y - lo < 0.075 || mullion < 0.035 || abs(y - mix(lo, hi, 0.74)) < 0.028) col *= 0.52;
@@ -337,11 +347,11 @@ void main() {
     float detail = 1.0 - 0.16 * (1.0 - smoothstep(0.002, 0.014, joint)) *
       (1.0 - smoothstep(0.02, 0.18, max(fwidth(h), 0.4 * fwidth(u))));
     col = base * (0.94 + 0.08 * hash(vec2(floor(bx), course))) * detail;
-    if (y > head || y < sill) col = mix(col, vec3(0.76, 0.73, 0.68), stair ? 0.12 : 0.36);
+    if (L > 1.7 && (y > head || y < sill)) col = mix(col, vec3(0.76, 0.73, 0.68), stair ? 0.12 : 0.36);
     if (!stair && y > sill - 0.13 && y < sill) col *= 0.91;
     if (L > 1.7 && h > max(gl, -0.12) && h < H - 0.35 && abs(x) < hw && y > sill && y < head) {
       float var = hash(vec2(floor(u / bay), floor(h / fh)));
-      col = mix(glass(n, toEye, var), vec3(0.14, 0.23, 0.26), 0.59);
+      col = mix(glass(n, toEye, var), vec3(0.14, 0.23, 0.26), 0.24);
       float split = min(abs(x + hw * 0.34), abs(x - hw * 0.34));
       if (min(hw - abs(x), y - sill) < 0.105 || head - y < 0.12 ||
           split < 0.032 || abs(y - mix(sill, head, 0.51)) < 0.037) col *= 0.40;
@@ -360,7 +370,7 @@ void main() {
       if (x < hw + 0.13 && y > head && y < head + 0.25 - x * 0.16) col = vec3(0.36, 0.49, 0.42);
       if (x < hw && y > sill && y < head) {
         float var = hash(vec2(floor(u / bay), floor(h / fh)));
-        col = mix(glass(n, toEye, var), vec3(0.27, 0.33, 0.34), 0.58);
+        col = mix(glass(n, toEye, var), vec3(0.27, 0.33, 0.34), 0.24);
         if (min(hw - x, min(y - sill, head - y)) < 0.077 || x < 0.021 || abs(y - 1.67) < 0.031) {
           col = vec3(0.74, 0.77, 0.74);
         }
@@ -380,10 +390,55 @@ void main() {
     col = base * (x < bay * 0.38 ? 0.91 : 1.025);
     if (h > max(gl, 0.0) && h < H - 0.36 && x < hw && y > sill && y < head) {
       float var = hash(vec2(floor(u / bay), floor(h / fh)));
-      col = mix(glass(n, toEye, var), vec3(0.24, 0.36, 0.39), 0.53);
+      col = mix(glass(n, toEye, var), vec3(0.24, 0.36, 0.39), 0.24);
       if (min(hw - x, min(y - sill, head - y)) < 0.063 || abs(y - sill - 0.31) < 0.042 ||
           (x < 0.034 && y < sill + 0.31)) col = vec3(0.69, 0.73, 0.71);
       spec = 0.48; shin = 52.0;
+    }
+  } else if (sty == 35.0) {                       // library sides: narrow windows between tall fins
+    float bay = L / max(1.0, floor(L / bw + 0.5)), x = abs((fract(u / bay) - 0.5) * bay), y = mod(h, fh);
+    col = ashlar(base, u, h) * (x > bay * 0.5 - 0.42 ? 1.05 : 0.86);
+    if (abs(x - bay * 0.5 + 0.42) < 0.05) col *= 0.72;
+    if (h > max(gl, 0.0) + 0.4 && h < H - 3.0 && x < 0.40 && y > 0.7 && y < fh - 0.7) {
+      col = glass(n, toEye, hash(vec2(floor(u / bay), floor(h / fh))));
+      if (0.40 - x < 0.06 || abs(y - fh * 0.5) < 0.03) col = vec3(0.22);
+      spec = 0.45; shin = 50.0;
+    }
+    if (h > H - 2.4) col = base * (h > H - 0.5 ? 1.06 : 0.98);
+  } else if (sty == 37.0) {                       // stone panels with one deep window per bay, twin narrow ones on the top floor
+    float bay = L / max(1.0, floor(L / bw + 0.5)), x = (fract(u / bay) - 0.5) * bay, y = mod(h, fh);
+    bool top = h > H - fh - 0.4;
+    float ax = top ? abs(abs(x) - bay * 0.25) : abs(x), hw = top ? bay * 0.15 : bay * 0.34;
+    vec2 g = vec2(fract(u / bay * 3.0) * bay / 3.0, fract(h / fh * 4.0) * fh / 4.0);
+    float px = max(fwidth(u), fwidth(h));
+    col = base * (0.97 + 0.05 * hash(floor(vec2(u / bay * 3.0, h / fh * 4.0)))) * (min(g.x, g.y) < 0.025 ? 1.0 - 0.3 * (1.0 - smoothstep(0.02, 0.14, px)) : 1.0);
+    if (y < 0.12) col *= 0.88;
+    if (h > max(gl, 0.0) + 0.5 && h < H - 0.6 && ax < hw && y > 0.85 && y < fh - 0.95) {
+      col = glass(n, toEye, hash(vec2(floor(u / bay * 2.0), floor(h / fh))));
+      if (hw - ax < 0.07 || y - 0.85 < 0.30 || fh - 0.95 - y < 0.07 || (!top && abs(x) < 0.03)) col = vec3(0.20, 0.21, 0.21);
+      spec = 0.45; shin = 50.0;
+    }
+  } else if (sty == 38.0) {                       // plain render with pairs of narrow windows
+    float bay = L / max(1.0, floor(L / bw + 0.5)), x = abs((fract(u / bay) - 0.5) * bay), y = mod(h, fh);
+    float stain = vnoise(vec2(u * 0.9, h * 0.12));
+    col = base * (0.95 + 0.07 * stain) * (h > H - 0.5 ? 0.93 : 1.0);
+    if (h > max(gl, 0.0) + 0.6 && h < H - 1.0 && abs(x - 0.52) < 0.30 && y > 0.75 && y < fh - 0.75) {
+      col = glass(n, toEye, hash(vec2(floor(u / bay), floor(h / fh))));
+      if (0.30 - abs(x - 0.52) < 0.05 || abs(y - fh * 0.62) < 0.03) col = vec3(0.22, 0.25, 0.24);
+      spec = 0.45; shin = 50.0;
+    }
+  } else if (sty == 36.0) {                       // Art & Design: rectangular windows on every floor, an arched row on top
+    float bay = L / max(1.0, floor(L / bw + 0.5)), x = abs((fract(u / bay) - 0.5) * bay), y = mod(h, fh), hw = min(0.72, bay * 0.27);
+    float lv = floor(h / fh), top = floor((H - 0.2) / fh) - 1.0;
+    bool arched = lv == top, in_ = x < hw && y > 0.85 && y < fh - 0.75;
+    if (arched && y > fh - 0.75 - hw) in_ = length(vec2(x, y - (fh - 0.75 - hw))) < hw;
+    col = ashlar(base, u, h) * 1.01;
+    if (x < hw + 0.17 && y > 0.70 && y < fh - 0.58 && lv <= top) col = base * 1.07;
+    if (y < 0.16) col = base * 0.90;
+    if (in_ && lv <= top) {
+      col = mix(glass(n, toEye, hash(vec2(floor(u / bay), lv))), vec3(0.20, 0.27, 0.27), 0.3);
+      if (hw - x < 0.06 || x < 0.035 || abs(y - fh * 0.62) < 0.03) col = vec3(0.80, 0.81, 0.79);
+      spec = 0.42; shin = 50.0;
     }
   } else if (sty == 31.0 || sty == 32.0) {        // leaf / blossom clumps: dappled, ragged see-through edges
     // a clump's inside is never shown: otherwise its back faces fill the holes cut into the front
@@ -456,8 +511,8 @@ void main() {
   }
   if (gl > -50.0) col *= mix(0.8, 1.0, clamp(smoothstep(gl, gl + 3.0, h) + (v_wall.a < 0.5 ? 1.0 : 0.0), 0.0, 1.0));
   col = mix(col, v_color.rgb, v_color.a);
-  m.diffuse = col * 0.72;
-  m.emission = col * 0.42;         // sky ambient: light stone stays light on the shaded side
+  m.diffuse = col * 0.58;
+  m.emission = col * 0.36;         // sky ambient: light stone stays light on the shaded side
   m.specular = spec;
   m.shininess = shin;
   m.normal = n;

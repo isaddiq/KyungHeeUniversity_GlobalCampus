@@ -1,19 +1,26 @@
-// Real terrain: FABDEM V1-2 bare-earth DTM (EGM2008 orthometric) served as a static uint16 grid,
-// converted to WGS84 ellipsoidal heights with the EGM2008 geoid grid and fed to Cesium through a
-// CustomHeightmapTerrainProvider. No smoothing, no vertical exaggeration.
+// Campus ground: FABDEM V1-2 with building/canopy residue removed and roads, lots and building platforms graded
+// (scripts/campus_terrain.py), served as one static 2 m grid, converted to WGS84 ellipsoidal heights with the
+// EGM2008 geoid grid and fed to Cesium through a CustomHeightmapTerrainProvider. No vertical exaggeration.
 import { DemGrid, sampleTile } from "./dem_core.js";
 export { DemGrid };
 const Cesium = window.Cesium;
 
+/** Downloads a .gz file and unpacks it here, so its size does not depend on what the web host compresses. */
+export async function fetchGz(url, signal) {
+  const r = await fetch(url, { signal });
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  const buf = await r.arrayBuffer(), b = new Uint8Array(buf);
+  if (b[0] !== 0x1f || b[1] !== 0x8b) return buf;      // the server already unpacked it (Content-Encoding: gzip)
+  return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+
 export async function loadDem(base) {
-  const [meta, buf, mods] = await Promise.all([
+  const [meta, buf] = await Promise.all([
     fetch(`${base}/dtm.json`).then((r) => r.json()),
-    fetch(`${base}/dtm.bin`).then((r) => r.arrayBuffer()),
-    fetch(`${base}/terrain_mods.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    fetchGz(`${base}/dtm.bin.gz`),
   ]);
   const dem = new DemGrid(meta, buf);
-  if (mods) dem.setMods(mods.mods);
-  dem.source = { meta, buffer: buf, mods: mods?.mods ?? [] };   // handed to the terrain tile workers
+  dem.source = { meta, buffer: buf };   // handed to the terrain tile workers
   return dem;
 }
 
@@ -31,7 +38,7 @@ function createTilePool(dem, size) {
       const w = new Worker(url, { type: "module" });
       w.onmessage = (e) => { const p = pending.get(e.data.id); pending.delete(e.data.id); p?.resolve(e.data.out); };
       w.onerror = (e) => { console.warn("terrain worker failed; using the main thread", e.message); pool.broken = true; for (const p of pending.values()) p.fail(); pending.clear(); };
-      w.postMessage({ init: true, meta: dem.source.meta, buffer: dem.source.buffer.slice(0), mods: dem.source.mods });
+      w.postMessage({ init: true, meta: dem.source.meta, buffer: dem.source.buffer.slice(0) });
       workers.push(w);
     }
     const pool = {

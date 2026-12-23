@@ -1,6 +1,6 @@
 """Phase 7/8: functional + visual verification of the built site in a real browser (Playwright).
 
-Usage:  python scripts/check_site.py [URL]   (default http://127.0.0.1:8765/)
+Usage:  python scripts/check_site.py [tour] [moving] [URL]   (default: both parts, http://127.0.0.1:8765/)
 Serve the site first, e.g.  python -m http.server 8765 --directory web
 Writes screenshots to docs/screenshots/ and prints console errors and check results.
 Uses the locally installed Chrome (channel="chrome"); falls back to Edge.
@@ -17,7 +17,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "screenshots"
 OUT.mkdir(parents=True, exist_ok=True)
-URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
+URL = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8765/")
 
 
 def settle(page, seconds=6.0):
@@ -31,37 +31,32 @@ def settle(page, seconds=6.0):
     return False
 
 
-def main():
-    results = []
-    with sync_playwright() as p:
-        browser = None
-        for ch in ("chrome", "msedge"):
-            try:
-                browser = p.chromium.launch(channel=ch, headless=True, args=[
-                    "--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist",
-                    "--enable-webgl"])
-                break
-            except Exception as e:  # noqa: BLE001
-                print("launch failed", ch, e)
-        page = browser.new_page(viewport={"width": 1600, "height": 950}, device_scale_factor=1)
-        logs = []
-        page.on("console", lambda m: logs.append((m.type, m.text)))
-        page.on("pageerror", lambda e: logs.append(("pageerror", str(e))))
-        t0 = time.time()
-        page.goto(URL, wait_until="load", timeout=120000)
-        page.wait_for_function("document.body.dataset.ready", timeout=240000)
-        ready = page.evaluate("document.body.dataset.ready")
-        results.append(("app ready", ready == "1", f"{time.time()-t0:.1f}s, state={ready}"))
-        if ready != "1":
-            print(page.inner_text("#loadingText"))
-        settle(page, 8)
-        page.screenshot(path=str(OUT / "01_home_oblique.png"))
+def opened(p, logs, w, h):
+    """browser and page with the site loaded"""
+    for ch in ("chrome", "msedge"):
+        try:
+            browser = p.chromium.launch(channel=ch, headless=True, args=["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-webgl"])
+            break
+        except Exception as e:  # noqa: BLE001
+            print("launch failed", ch, e)
+    page = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+    page.on("console", lambda m: logs.append((m.type, m.text)))
+    page.on("pageerror", lambda e: logs.append(("pageerror", str(e))))
+    t0 = time.time()
+    page.goto(URL, wait_until="load", timeout=120000)
+    page.wait_for_function("document.body.dataset.ready", timeout=240000)
+    ready = page.evaluate("document.body.dataset.ready")
+    return browser, page, ("app ready", ready == "1", f"{time.time()-t0:.1f}s, state={ready}")
 
-        info = page.evaluate("""() => {
-          const v = window.viewer;
-          const prims = v.scene.primitives;
-          const out = { primitives: prims.length, imagery: v.imageryLayers.length };
-          return out; }""")
+
+def tour(results, logs):
+    """panels, search, landmarks, terrain views and layers"""
+    with sync_playwright() as p:
+        browser, page, first = opened(p, logs, 1600, 950)
+        results.append(first)
+        settle(page, 4)
+        page.screenshot(path=str(OUT / "01_home_oblique.png"))
+        info = page.evaluate("() => ({ primitives: viewer.scene.primitives.length, imagery: viewer.imageryLayers.length })")
         results.append(("scene populated", info["primitives"] >= 6, json.dumps(info)))
 
         # terrain sanity: ellipsoidal height at campus centre vs DTM + N
@@ -96,10 +91,11 @@ def main():
         # walk from the main gate
         page.click("button.tab[data-tab=overview]")
         page.click("#walkCampus")
-        page.wait_for_timeout(3500)
-        settle(page, 4)
+        page.wait_for_function("player.person?.ready", timeout=60000)
+        settle(page, 3)
         page.screenshot(path=str(OUT / "02f_walk_gate.png"))
         page.keyboard.press("Escape")
+        page.wait_for_function("!document.body.classList.contains('walking')", timeout=8000)
         page.click("#btnReset")
         page.wait_for_timeout(2600)
         page.click("button.tab[data-tab=buildings]")
@@ -141,25 +137,27 @@ def main():
 
         mem = page.evaluate("() => performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : -1")
         results.append(("JS heap after visual tour (MB)", mem < 1500, str(mem)))
-        # fresh browser process for navigation tests: headless SwiftShader (software GPU) runs out of
-        # memory after many minutes of rendering, which is a test-harness limit, not an app error
         browser.close()
-        browser = p.chromium.launch(channel="chrome", headless=True, args=[
-            "--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"])
-        page = browser.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=1)
-        page.on("console", lambda m: logs.append((m.type, m.text)))
-        page.on("pageerror", lambda e: logs.append(("pageerror", str(e))))
-        page.goto(URL, wait_until="load", timeout=120000)
-        page.wait_for_function("document.body.dataset.ready", timeout=240000)
-        settle(page, 3)
-        # walk mode: camera must stay 1.7 m above DTM
-        page.click("#modeSeg button[data-mode=walk]")
-        page.wait_for_timeout(2500)
-        page.keyboard.down("KeyW"); page.wait_for_timeout(1500); page.keyboard.up("KeyW")
-        settle(page, 4)
-        agl = page.evaluate("""() => { const c = viewer.camera.positionCartographic; return c.height; }""")
+
+
+def moving(results, logs):
+    """walking as the character, flying, resetting"""
+    with sync_playwright() as p:
+        browser, page, first = opened(p, logs, 1280, 800)
+        results.append(first)
+        page.click("#btnWalk")
+        page.wait_for_function("player.person?.ready", timeout=60000)
+        page.wait_for_timeout(1500)
+        state = "() => ({ lon: player.lon, lat: player.lat, gap: player.z - player.dem.heightEllipsoid(player.lon, player.lat), cam: viewer.camera.positionCartographic.height - player.z })"
+        a = page.evaluate(state)
+        page.keyboard.down("KeyW"); page.wait_for_timeout(2500); page.keyboard.up("KeyW")
+        b = page.evaluate(state)
+        moved = ((b["lon"] - a["lon"]) ** 2 * 88620 ** 2 + (b["lat"] - a["lat"]) ** 2 * 110950 ** 2) ** 0.5
         page.screenshot(path=str(OUT / "09_walk.png"))
-        results.append(("walk mode camera height (ellipsoidal)", agl is not None, f"{agl:.1f} m"))
+        results.append(("the character walks on the ground", moved > 1.5 and -0.05 < b["gap"] < 0.6, f"{moved:.1f} m, feet {b['gap']:.2f} m above the terrain"))
+        results.append(("the camera follows at head height", 0.4 < b["cam"] < 4, f"{b['cam']:.1f} m above the feet"))
+        page.keyboard.press("Escape")
+        page.wait_for_function("!document.body.classList.contains('walking')", timeout=8000)
 
         # fly mode: try to dive below terrain
         page.click("#modeSeg button[data-mode=fly]")
@@ -178,6 +176,13 @@ def main():
         page.wait_for_timeout(500)
         page.screenshot(path=str(OUT / "10_about.png"))
         browser.close()
+
+
+def main():
+    parts = {"tour": tour, "moving": moving}
+    results, logs = [], []
+    for name in [a for a in sys.argv[1:] if a in parts] or parts:            # the two parts can run side by side
+        parts[name](results, logs)
 
     errs = [l for l in logs if l[0] in ("error", "pageerror")]
     print("\n=== results ===")

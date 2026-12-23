@@ -7,7 +7,6 @@ self.onmessage = (e) => {
   const d = e.data;
   if (d.init) {
     dem = new DemGrid(d.meta, d.buffer);
-    dem.setMods(d.mods);
     return;
   }
   const out = sampleTile(dem, d.w, d.s, d.e, d.n, d.W, d.H);

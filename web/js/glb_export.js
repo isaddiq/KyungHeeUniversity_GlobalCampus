@@ -11,8 +11,8 @@ import { GlbBuilder } from "./glb_writer.js";
 import { itemArrays, meshArrays } from "./baked.js";
 import { buildKhuItems } from "./khu_buildings.js";
 import { groundObjectItems } from "./ground_objects.js";
-import { treeItems, treeFilter } from "./trees.js";
-import { GROUND_FILL, GROUND_LINE, loadJSON } from "./layers.js";
+import { exportTreeMeshes } from "./trees.js";
+import { GROUND_FILL, loadJSON } from "./layers.js";
 import { CONFIG } from "./config.js";
 
 const Cesium = window.Cesium;
@@ -141,34 +141,6 @@ function drapedPolygon(frame, dem, rings, lift, maxEdge = 4) {
   return { positions, normals, indices: pts.length > 65535 ? Uint32Array.from(idx) : Uint16Array.from(idx) };
 }
 
-/** Road / marking line as a draped ribbon of width w. */
-function drapedLine(frame, dem, coords, w, lift) {
-  const { lon: lon0, lat: lat0 } = CONFIG.campusCenter;
-  const mx = 111320 * Math.cos(lat0 * Math.PI / 180), my = 110950;
-  const P = coords.map(([lo, la]) => [(lo - lon0) * mx, (la - lat0) * my]);
-  const S = [];
-  for (let k = 0; k < P.length - 1; k++) {
-    const [ax, ay] = P[k], [bx, by] = P[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 3));
-    for (let j = 0; j < n; j++) S.push([ax + (bx - ax) * j / n, ay + (by - ay) * j / n]);
-  }
-  S.push(P.at(-1));
-  if (S.length < 2) return null;
-  const ecef = new Float64Array(S.length * 6), idx = [];
-  S.forEach(([x, y], i) => {
-    const [px, py] = S[Math.max(0, i - 1)], [qx, qy] = S[Math.min(S.length - 1, i + 1)];
-    let dx = qx - px, dy = qy - py; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
-    for (const [side, o] of [[0, w / 2], [1, -w / 2]]) {
-      const lo = lon0 + (x - dy * o) / mx, la = lat0 + (y + dx * o) / my;
-      const c = frame.lonLatH(lo, la, dem.heightEllipsoid(lo, la) + lift);
-      ecef.set([c.x, c.y, c.z], 6 * i + 3 * side);
-    }
-    if (i) { const a = 2 * (i - 1); idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-  });
-  const positions = frame.points(ecef), normals = new Float32Array(positions.length);
-  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
-  return { positions, normals, indices: Uint32Array.from(idx) };
-}
-
 /** Terrain inside the campus crop as a regular grid (step m), triangles kept where all corners are inside. */
 function terrainMesh(frame, dem, bbox, inClip, step = 3) {
   const [w, s, e, n] = bbox;
@@ -294,8 +266,7 @@ export async function exportCampusGlb(layers, dem, onProgress = () => {}) {
 
   // 4. ground surfaces and road lines
   await step(0.35, "ground surfaces");
-  let ground = layers.ground;
-  if (!ground) ground = await loadJSON(`${base}/ground.json`).catch(() => null);
+  const ground = await layers.loadGround().catch(() => null);
   if (ground) {
     const gS = group("Ground surfaces"), sub = new Map();
     const fills = ground.fills ?? [];
@@ -306,41 +277,38 @@ export async function exportCampusGlb(layers, dem, onProgress = () => {}) {
       add(sub.get(f.k), `${f.k} ${f.src ?? k}`, drapedPolygon(frame, dem, f.c, 0.06), mat, { kind: f.k, osm: f.src ?? null });
       if (k % 100 === 0) await step(0.35 + 0.25 * k / fills.length, `ground surfaces ${k}/${fills.length}`);
     }
-    if ((ground.lines ?? []).length) {
-      const gR = group("Road surfaces and markings");
-      for (const [k, l] of ground.lines.entries()) {
-        if (l.c.length < 2) continue;
-        const mat = B.material(`line:${l.k}`, { name: `Line: ${l.k}`, color: rgba(GROUND_LINE[l.k] || "#ffffff"), roughness: 0.9 });
-        add(gR, `${l.k} ${l.src ?? k}`, drapedLine(frame, dem, l.c, l.w, l.k.startsWith("road_") ? 0.08 : 0.1), mat, { kind: l.k, width_m: l.w, osm: l.src ?? null });
-      }
-    }
   }
 
-  // 5. ground objects and cherry trees
+  // 5. ground objects
   await step(0.62, "ground objects");
-  const gO = group("Ground objects"), gC = group("Cherry trees");
+  const gO = group("Ground objects");
   const bakedO = await layers.bakedGroup?.("ground_objects");
   if (bakedO) {
-    for (const r of bakedO.manifest.items) add(r.kind === "cherry" ? gC : gO, r.name, facadeMesh(frame, itemArrays(bakedO, r)), M.detail, { kind: r.kind });
+    for (const r of bakedO.manifest.items) add(gO, r.name, facadeMesh(frame, itemArrays(bakedO, r)), M.detail, { kind: r.kind });
   } else {
-    const full = ground?.objects?.some((o) => o.k !== "fountain") ? ground : await loadJSON(`${base}/ground.json`).catch(() => ground);
-    for (const it of [...groundObjectItems(dem, full?.objects), ...groundObjectItems(dem, full?.cherries)]) {
-      add(it.kind === "cherry" ? gC : gO, it.name, facadeMesh(frame, meshArrays(it.mesh)), M.detail, { kind: it.kind });
+    for (const it of groundObjectItems(dem, ground?.objects)) {
+      add(gO, it.name, facadeMesh(frame, meshArrays(it.mesh)), M.detail, { kind: it.kind });
     }
   }
 
-  // 6. vegetation: one node per tree (generated here, also when the vegetation layer is off)
+  // 6. vegetation: one node per tree, sharing one mesh per kind
   await step(0.72, "trees");
   try {
-    const tmeta = await loadJSON(`${base}/trees_campus.json`);
-    const arr = new Float32Array(await (await fetch(`${base}/trees_campus.bin`)).arrayBuffer());
-    const keep = treeFilter(layers.details?.clip?.rings ?? null, ground?.cherries ?? layers.cherries);
-    const trees = treeItems(dem, tmeta, arr, keep);
-    const gT = group("Vegetation (illustrative positions)");
-    for (const [k, it] of trees.entries()) {
-      add(gT, `${it.kind === "pine" ? "Pine" : "Broadleaf"} tree ${it.tree}`, facadeMesh(frame, meshArrays(it.mesh)), M.foliage,
-        { lon: it.lonlat[0], lat: it.lonlat[1], note: "synthetic position (see data/trees.json)" });
-      if (k % 300 === 0) await step(0.72 + 0.2 * k / trees.length, `trees ${k}/${trees.length}`);
+    const T = await layers.loadTrees();
+    const titles = ["Broadleaf tree", "Pine", "Cherry tree", "Shrub"];
+    const parents = ["Broadleaf trees", "Pines", "Cherry trees", "Shrubs"].map((n) => group(`${n} (approximate positions)`));
+    const shared = exportTreeMeshes().map((m) => {
+      const n = m.positions.length / 3, colors = new Uint8Array(4 * n).fill(255);
+      for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) colors[4 * v + k] = Math.round(255 * srgbToLinear(m.srgb[3 * v + k] / 255));
+      return { index: B.addMesh(m.kind, { positions: m.positions, normals: m.normals, colors, indices: m.indices }, M.foliage), triangles: m.indices.length / 3 };
+    });
+    for (let i = 0; i < T.count; i++) {
+      if (!layers.inClip(T.lon[i], T.lat[i])) continue;
+      const k = T.kind[i], a = (i * 2.399963) % 6.2832, h = T.height[i];
+      const c = frame.lonLatH(T.lon[i], T.lat[i], dem.heightEllipsoid(T.lon[i], T.lat[i]));
+      B.addNode(`${titles[k]} ${i}`, { parent: parents[k], mesh: shared[k].index, translation: [...frame.points(Float64Array.of(c.x, c.y, c.z))].map((v) => +v.toFixed(3)),
+        rotation: [0, +Math.sin(a / 2).toFixed(4), 0, +Math.cos(a / 2).toFixed(4)], scale: [h, h, h].map((v) => +v.toFixed(2)) });
+      triangles += shared[k].triangles; items++;
     }
   } catch (e) { console.warn("export: vegetation skipped", e); }
 

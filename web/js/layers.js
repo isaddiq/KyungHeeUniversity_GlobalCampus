@@ -1,8 +1,12 @@
 // Geographic feature layers built from the preprocessed GeoJSON (OSM-derived) and DEM.
 import { buildKhuPrimitives, buildingRec } from "./khu_buildings.js";
-import { buildTrees, treeFilter } from "./trees.js";
+import { LifeLayer } from "./life.js";
+import { CurbLayer } from "./curbs.js";
+import { WaterLayer } from "./water.js";
+import { ActorLayer } from "./actors.js";
+import { TreeLayer, loadTreeData, KINDS } from "./trees.js";
 import { loadBakedGroup } from "./baked.js";
-import { buildGroundObjects } from "./ground_objects.js";
+import { buildGroundObjects, standsTop } from "./ground_objects.js";
 const Cesium = window.Cesium;
 
 export async function loadJSON(url) {
@@ -23,23 +27,6 @@ export const BUILDING_STYLES = {
 };
 const HIGHLIGHT = C("#ffc933");
 
-const ROAD_STYLE = {
-  trunk: ["#f0b35a", 0.85], primary: ["#f3c46b", 0.85], secondary: ["#f5d27e", 0.8],
-  tertiary: ["#f7e0a0", 0.75], residential: ["#ffffff", 0.6], unclassified: ["#ffffff", 0.6],
-  living_street: ["#f2f2f2", 0.55], service: ["#e8e8e8", 0.55], pedestrian: ["#d8cfe8", 0.65],
-  footway: ["#f28f8f", 0.7], path: ["#c98f5a", 0.75], steps: ["#ff5a5a", 0.9], cycleway: ["#7fb3ff", 0.7],
-  track: ["#b08a5a", 0.7],
-};
-const MAJOR = new Set(["trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link", "residential", "unclassified", "living_street", "service"]);
-
-const LANDCOVER_STYLE = {
-  forest: ["#2f6b33", 0.55], scrub: ["#5c8a3a", 0.5], grass: ["#7fbf5a", 0.5], garden: ["#a3d36b", 0.55],
-  park: ["#9ccf7e", 0.35], golf: ["#9fd48c", 0.4], sport: ["#d9734a", 0.55], parking: ["#8d8d99", 0.55],
-  water: ["#3d8fd6", 0.7], residential: ["#c9b7a6", 0.25], industrial: ["#b6a1c4", 0.3],
-  construction: ["#c7b27a", 0.35], cemetery: ["#a6bf9c", 0.4], farmland: ["#d8cf8a", 0.4],
-  school: ["#e6d7a6", 0.25], plaza: ["#e3dccf", 0.6],
-};
-
 function ringsOf(geom) {
   if (geom.type === "Polygon") return [geom.coordinates];
   if (geom.type === "MultiPolygon") return geom.coordinates;
@@ -59,9 +46,6 @@ export const GROUND_FILL = { grass: "#6e9a4c", garden: "#7cab55", plaza: "#dcd7c
     asphalt: "#4a4d51", concrete: "#afa89a", gravel: "#bba98a", path: "#b99c76", steps: "#d2ccbf", asphalt_red: "#a85a4a", tread: "#8a857b",
     line_white: "#f4f4f4", line_yellow: "#f2c230", line_dark: "#262626", sidewalk: "#9b625b", kerb: "#d3cfc6",
     terrace: "#a9a8a1", sand: "#d3b98e", field: "#6a9a46" };
-export const GROUND_LINE = { road_asphalt: "#4a4d51", road_paving: "#d8d2c5", road_gravel: "#bba98a", road_path: "#b99c76", road_steps: "#d2ccbf",
-    road_asphalt_red: "#a85a4a", centre_yellow: "#f2c230", centre_white: "#f4f4f4", paint: "#ffffff", net: "#262626",
-    stall: "#f0f0f0", tread: "#8a857b" };
 
 export class CampusLayers {
   /** baked: top-level manifest of web/data/baked (bake_models.py) or null (models generated in the browser). */
@@ -76,7 +60,6 @@ export class CampusLayers {
     this.colorMode = "realistic";
     this.footprintIndex = [];
     this.groundObjectPrimitives = [];
-    this.cherryPrimitives = [];
     this.exportGeoms = [];      // small Cesium-geometry parts (water, dome) for the GLB export
     this.groups = {};           // decoded baked groups, kept for the GLB export
   }
@@ -90,77 +73,99 @@ export class CampusLayers {
 
   async load(base, onProgress = () => {}) {
     this.base = base;
-    // campus-only browser subsets (scripts/build_web_subset.py); the full files are the fallback
-    const sub = (name) => loadJSON(`${base}/${name}_campus.geojson`).catch(() => loadJSON(`${base}/${name}.geojson`));
-    // ground.json: the baked copy has its polygons validated offline and the (baked) objects removed
-    const groundBaked = this.baked?.ground ? loadJSON(`${base}/baked/${this.baked.ground}`).catch(() => null) : Promise.resolve(null);
-    let [boundary, buildings, pois, details, groundV, modelGroup, objectGroup] = await Promise.all([
-      loadJSON(`${base}/boundary.geojson`), sub("buildings"), loadJSON(`${base}/pois.geojson`),
+    let [boundary, buildings, pois, details, modelGroup, objectGroup] = await Promise.all([
+      loadJSON(`${base}/boundary.geojson`), loadJSON(`${base}/buildings_campus.geojson`), loadJSON(`${base}/pois.geojson`),
       this.details ? this.details : loadJSON(`${base}/campus_details.json`).catch(() => null),
-      groundBaked, this.bakedGroup("buildings"), this.bakedGroup("ground_objects"),
+      this.bakedGroup("buildings"), this.bakedGroup("ground_objects"),
     ]);
-    // the full files are needed for whatever was not baked
-    let ground = groundV;
-    if (!ground || !objectGroup) ground = await loadJSON(`${base}/ground.json`).catch(() => groundV);
+    // the full files are needed only for whatever was not baked; the painted ground replaces the surface polygons
+    const objects = objectGroup && this.baked.fountains ? this.baked.fountains : (await this.loadGround()).objects;
     if (!modelGroup && details?.slim) details = await loadJSON(`${base}/campus_details.json`);
-    const validated = ground === groundV && !!groundV;
     this.details = details;
-    this.ground = ground;
     // crop: keep only the university (campus boundary + 30 m)
     const clipRings = details?.clip?.rings ?? null;
     this.inClip = (lon, lat) => !clipRings || clipRings.some((r) => pointInRing(lon, lat, r));
     buildings = { ...buildings, features: buildings.features.filter((f) => f.properties.in_campus) };
     pois = { ...pois, features: pois.features.filter((f) => this.inClip(...f.geometry.coordinates)) };
     this.boundaryFC = boundary;
-    onProgress("Building terrain-draped layers…");
-    this.cherries = ground?.cherries ?? [];
-    const pick = (cherry) => objectGroup ? { group: objectGroup, recs: objectGroup.manifest.items.filter((r) => (r.kind === "cherry") === cherry) } : null;
-    this.cherryPrimitives = buildGroundObjects(this.viewer, this.dem, this.cherries, this.mobile, { baked: pick(true) }).prims;
-    if (ground) {
-      this.addGround(ground, validated);
-      const o = buildGroundObjects(this.viewer, this.dem, ground.objects, this.mobile, { baked: pick(false) });
-      this.groundObjectPrimitives = o.prims;
-      this.exportGeoms.push(...o.exportGeoms);
-    } else {
-      let [roads, landcover] = await Promise.all([sub("roads"), sub("landcover")]);
-      roads = { ...roads, features: roads.features.filter((f) => f.properties.in_campus) };
-      landcover = { ...landcover, features: landcover.features.filter((f) => f.properties.in_campus) };
-      this.addLandcover(landcover); this.addRoads(roads); this.landcoverPrimitives = [this.landcoverPrimitive];
-    }
+    onProgress("Placing plazas, fountains and terraces…");
+    const o = buildGroundObjects(this.viewer, this.dem, objects, this.mobile,
+      { baked: objectGroup ? { group: objectGroup, recs: objectGroup.manifest.items } : null });
+    this.groundObjectPrimitives = o.prims;
+    // rippling pools and fountain jets
+    this.fountainObjects = objects;
+    this.water = this.viewer.scene.primitives.add(new WaterLayer(this.viewer, this.dem, details, objects));
+    this.water.moving = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.exportGeoms.push(...o.exportGeoms);
     this.addBoundary(boundary);
     onProgress("Extruding building footprints…");
     this.addBuildings(buildings, modelGroup);
     this.addLabels();
     this.addPois(pois);
-    // vegetation is added after the campus is on screen, in small chunks between frames (it used to block
-    // the main thread for ~3 s); treePrimitive is a collection so layer toggles work while it fills
-    this.treePrimitive = this.viewer.scene.primitives.add(new Cesium.PrimitiveCollection());
-    this.treeCount = 0;
     return { boundary, buildings };
   }
 
-  /** Builds the vegetation once (light mode skips this until vegetation is switched on). */
-  loadTrees() {
-    const base = this.base;
+  /** Adds the vegetation (one instanced primitive, trees.js) once the campus is on screen. */
+  loadTrees({ full = false } = {}) {
     return this.treesReady ??= (async () => {
-      const group = await this.bakedGroup("trees");
-      let meta = null, arr = null;
-      if (!group) {
-        let buf;
-        try {
-          meta = await loadJSON(`${base}/trees_campus.json`);
-          buf = await (await fetch(`${base}/trees_campus.bin`)).arrayBuffer();
-        } catch {
-          meta = await loadJSON(`${base}/trees.json`);
-          buf = await (await fetch(`${base}/trees.bin`)).arrayBuffer();
-        }
-        arr = new Float32Array(buf);
-      }
-      await new Promise((r) => setTimeout(r, 250));
-      const keep = treeFilter(this.details?.clip?.rings ?? null, this.cherries);
-      this.treeCount = await buildTrees(this.viewer, this.dem, meta, arr, keep, this.mobile, this.treePrimitive,
-        { baked: group ? { group, recs: group.manifest.items } : null });
+      const data = await loadTreeData(this.base);
+      this.trees = this.viewer.scene.primitives.add(new TreeLayer(this.dem, data, this.inClip,
+        { thin: this.mobile ? 2 : 1, castShadows: full && !this.mobile, detail: this.mobile ? 0.5 : full ? 1.6 : 1 }));
+      this.treeCount = this.trees.count;
+      this.viewer.scene.requestRender();
+      return data;
     })();
+  }
+
+  /** Woodland and shrubs, or the cherry trees, on or off. */
+  showTrees(cherry, on) {
+    this.treesReady?.then(() => {
+      KINDS.forEach((k, i) => { if ((k === "cherry") === cherry) this.trees.showKind[i] = on; });
+      this.viewer.scene.requestRender();
+    });
+  }
+
+  /** Kerbs and raised footpaths (curbs.js). */
+  loadCurbs() {
+    return this.curbsReady ??= CurbLayer.load(this.viewer, this.dem, this.base).then((c) => {
+      loadJSON(`${this.base}/steps.json`).then((o) => { this.dem.stands = standsTop(o); }).catch(() => {});
+      this.dem.curbs = c;                                      // what people stand on: footing() in curbs.js
+      this.viewer.scene.requestRender();
+      return this.curbs = this.viewer.scene.primitives.add(c);
+    }).catch((e) => { console.warn("kerbs unavailable", e); return null; });
+  }
+
+  /** People, buses and cars (life.js); a missing file only means an empty campus. */
+  loadLife() {
+    return this.lifeReady ??= Promise.all([loadJSON(`${this.base}/life.json`), this.loadCurbs()]).then(([data]) => {
+      this.life = this.viewer.scene.primitives.add(new LifeLayer(this.viewer, this.dem, data, { share: this.mobile ? 0.5 : 1, base: this.base }));
+      this.life.moving = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.viewer.scene.requestRender();
+      return this.life;
+    }).catch((e) => { console.warn("people and buses unavailable", e); return null; });
+  }
+
+  /** The dancers inside the main gate and the four animals (actors.js); their models load when the camera comes near. */
+  addActors() {
+    this.actors = new ActorLayer(this.viewer, this.dem, `${this.base}/actors`, this.details, { insideBuilding: (lon, lat) => this.insideBuilding(lon, lat) });
+    this.actors.moving = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return this.actors;
+  }
+
+  /** The surface polygons (what the painted ground is made from): click information and the GLB export only. */
+  loadGround() {
+    return this.groundReady ??= loadJSON(`${this.base}/ground.json`).then((g) => (this.ground = g));
+  }
+
+  /** Topmost mapped surface at a point, or null. */
+  async surfaceAt(lon, lat) {
+    const g = await this.loadGround().catch(() => null);
+    const skip = /^(line_|kerb|tread|forest)/;
+    for (let i = (g?.fills.length ?? 0) - 1; i >= 0; i--) {
+      const f = g.fills[i];
+      if (!skip.test(f.k) && pointInRing(lon, lat, f.c[0]) && !f.c.slice(1).some((h) => pointInRing(lon, lat, h))) return { kind: f.k, id: f.src };
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------- buildings
@@ -315,116 +320,6 @@ export class CampusLayers {
     }
   }
 
-  // ---------------------------------------------------------------- roads
-  addRoads(fc) {
-    const major = [], minor = [], areas = [];
-    for (const f of fc.features) {
-      const p = f.properties;
-      if (p.tunnel === "yes" || p.tunnel === "building_passage") continue; // underground: not draped
-      const [css, a] = ROAD_STYLE[p.highway] || ["#dddddd", 0.6];
-      const color = Cesium.ColorGeometryInstanceAttribute.fromColor(C(css, a));
-      if (f.geometry.type === "Polygon") {
-        areas.push(new Cesium.GeometryInstance({
-          id: { kind: "road", props: p },
-          geometry: new Cesium.PolygonGeometry({ polygonHierarchy: hierarchy(f.geometry.coordinates) }),
-          attributes: { color },
-        }));
-        continue;
-      }
-      const coords = f.geometry.coordinates;
-      if (coords.length < 2) continue;
-      const inst = new Cesium.GeometryInstance({
-        id: { kind: "road", props: p },
-        geometry: new Cesium.GroundPolylineGeometry({
-          positions: Cesium.Cartesian3.fromDegreesArray(coords.flat()),
-          width: Math.max(1.2, p.width_m),
-        }),
-        attributes: { color },
-      });
-      (MAJOR.has(p.highway) ? major : minor).push(inst);
-    }
-    const prims = this.viewer.scene.primitives;
-    this.roadPrimitives = [];
-    if (areas.length) this.roadPrimitives.push(prims.add(new Cesium.GroundPrimitive({
-      geometryInstances: areas, classificationType: Cesium.ClassificationType.TERRAIN,
-      appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: true }),
-    })));
-    for (const set of [major, minor]) if (set.length) this.roadPrimitives.push(prims.add(new Cesium.GroundPolylinePrimitive({
-      geometryInstances: set, classificationType: Cesium.ClassificationType.TERRAIN,
-      appearance: new Cesium.PolylineColorAppearance({ translucent: true }),
-    })));
-  }
-
-  // ---------------------------------------------------------------- ground surfaces (fields, courts, parking, roads, markings)
-  /** `validated`: the baked copy, whose polygons were checked offline (tools/bake.js), so no per-polygon
-   *  createGeometry here. Surfaces stay one GroundPrimitive per kind: kinds overlap on purpose (stripes on
-   *  turf, markings on asphalt) and the per-kind primitives keep their drawing order. */
-  addGround(g, validated = false) {
-    const FILL = GROUND_FILL, LINE = GROUND_LINE;
-    const col = (c) => Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.fromCssColorString(c));
-    const fills = [], forest = [];
-    for (const f of g.fills) {
-      try {
-        const geometry = new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(
-          Cesium.Cartesian3.fromDegreesArray(f.c[0].slice(0, -1).flat()),
-          f.c.slice(1).map((h) => new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(h.slice(0, -1).flat())))) });
-        // a polygon whose geometry comes out empty is dropped by Cesium inside the batch, which shifts the
-        // per-instance colours/ids of the following instances (e.g. a plaza drawn in the park's grass colour)
-        if (!validated && !Cesium.PolygonGeometry.createGeometry(geometry)) continue;
-        (f.k === "forest" ? forest : fills).push(new Cesium.GeometryInstance({
-          id: { kind: "ground", props: { kind: f.k, id: f.src } }, geometry,
-          attributes: { color: col(FILL[f.k] || "#999999") },
-        }));
-      } catch { /* degenerate polygon */ }
-    }
-    const surf = [], marks = [];
-    for (const l of g.lines) {
-      if (l.c.length < 2) continue;
-      const inst = new Cesium.GeometryInstance({
-        id: l.k.startsWith("road_") ? { kind: "ground", props: { kind: l.k.replace("road_", "") + " surface", id: l.src, width: l.w } } : undefined,
-        geometry: new Cesium.GroundPolylineGeometry({ positions: Cesium.Cartesian3.fromDegreesArray(l.c.flat()), width: l.w }),
-        attributes: { color: col(LINE[l.k] || "#ffffff") },
-      });
-      (l.k.startsWith("road_") ? surf : marks).push(inst);
-    }
-    const prims = this.viewer.scene.primitives;
-    const T = Cesium.ClassificationType.TERRAIN;
-    this.forestPrimitive = forest.length ? prims.add(new Cesium.GroundPrimitive({
-      geometryInstances: forest, classificationType: T,
-      appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: false }), show: false,
-    })) : null;
-    // one primitive per surface kind: kinds overlap by design and draw in this order; also, if Cesium drops a
-    // degenerate instance inside a batch, the per-instance attributes of the following instances shift
-    const byKind = new Map();
-    for (const inst of fills) { const k = inst.id.props.kind; if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(inst); }
-    this.landcoverPrimitives = [...byKind.values()].map((arr) => prims.add(new Cesium.GroundPrimitive({
-      geometryInstances: arr, classificationType: T,
-      appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: false }),
-    })));
-    this.roadPrimitives = [surf, marks].filter((a) => a.length).map((a) => prims.add(new Cesium.GroundPolylinePrimitive({
-      geometryInstances: a, classificationType: T, appearance: new Cesium.PolylineColorAppearance({ translucent: false }),
-    })));
-  }
-
-  // ---------------------------------------------------------------- landcover
-  addLandcover(fc) {
-    const inst = [];
-    for (const f of fc.features) {
-      const p = f.properties;
-      const [css, a] = LANDCOVER_STYLE[p.class] || ["#999999", 0.3];
-      inst.push(new Cesium.GeometryInstance({
-        id: { kind: "landcover", props: p },
-        geometry: new Cesium.PolygonGeometry({ polygonHierarchy: hierarchy(f.geometry.coordinates) }),
-        attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(C(css, a)) },
-      }));
-    }
-    this.landcoverPrimitive = this.viewer.scene.primitives.add(new Cesium.GroundPrimitive({
-      geometryInstances: inst, classificationType: Cesium.ClassificationType.TERRAIN,
-      appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: true }),
-      show: false,
-    }));
-  }
-
   // ---------------------------------------------------------------- boundary
   addBoundary(fc) {
     const inst = [];
@@ -464,107 +359,6 @@ export class CampusLayers {
     }
   }
 
-  // ---------------------------------------------------------------- trees
-  /** Visual vegetation instances. Positions are synthetic (see trees.json), NOT surveyed. */
-  addTrees(meta, arr) {
-    const stride = 4;
-    let count = arr.length / stride;
-    const keepEvery = this.mobile ? 3 : 1;
-    const c = Cesium.Cartesian3.fromDegrees(127.082, 37.243);
-    const carto = Cesium.Cartographic.fromCartesian(c);
-    const lam = carto.longitude, phi = carto.latitude;
-    const E = [-Math.sin(lam), Math.cos(lam), 0];
-    const Nn = [-Math.sin(phi) * Math.cos(lam), -Math.sin(phi) * Math.sin(lam), Math.cos(phi)];
-    const U = [Math.cos(phi) * Math.cos(lam), Math.cos(phi) * Math.sin(lam), Math.sin(phi)];
-    const SEG = 6;
-    const crownV = 2 + SEG * 2, trunkV = 8;
-    const groups = [[], [], []];
-    for (let i = 0; i < count; i += keepEvery) {
-      if (!this.inClip(meta.origin_lon + arr[i * stride], meta.origin_lat + arr[i * stride + 1])) continue;
-      groups[(i * 2654435761 >>> 0) % 3].push(i);
-    }
-    const shades = ["#3d6b2f", "#4f7d35", "#2f5a2a"];
-    const crownInstances = [];
-    const trunkPos = [], trunkNrm = [], trunkIdx = [];
-    const tmp = new Cesium.Cartesian3();
-    groups.forEach((g, gi) => {
-      const pos = new Float64Array(g.length * crownV * 3);
-      const nrm = new Float32Array(g.length * crownV * 3);
-      const idx = new Uint32Array(g.length * SEG * 4 * 3);
-      let pv = 0, pi = 0;
-      g.forEach((i) => {
-        const lon = meta.origin_lon + arr[i * stride], lat = meta.origin_lat + arr[i * stride + 1];
-        const H = arr[i * stride + 2], th = arr[i * stride + 3];
-        const ground = H + this.dem.geoidN(lon, lat);
-        Cesium.Cartesian3.fromDegrees(lon, lat, ground - 0.3, undefined, tmp);
-        const bx = tmp.x, by = tmp.y, bz = tmp.z;
-        const r = th * 0.28 + 0.6;
-        const crownBase = th * 0.28, ring1 = th * 0.5, ring2 = th * 0.78;
-        const rot = (i % 7) * 0.4;
-        const v0 = pv / 3;
-        const put = (e, n, u, ne, nn, nu) => {
-          pos[pv] = bx + E[0] * e + Nn[0] * n + U[0] * u;
-          pos[pv + 1] = by + E[1] * e + Nn[1] * n + U[1] * u;
-          pos[pv + 2] = bz + E[2] * e + Nn[2] * n + U[2] * u;
-          const nx = E[0] * ne + Nn[0] * nn + U[0] * nu, ny = E[1] * ne + Nn[1] * nn + U[1] * nu, nz = E[2] * ne + Nn[2] * nn + U[2] * nu;
-          const l = Math.hypot(nx, ny, nz) || 1;
-          nrm[pv] = nx / l; nrm[pv + 1] = ny / l; nrm[pv + 2] = nz / l;
-          pv += 3;
-        };
-        put(0, 0, crownBase, 0, 0, -1);
-        for (let k = 0; k < SEG; k++) { const a = rot + k * 2 * Math.PI / SEG; put(Math.cos(a) * r, Math.sin(a) * r, ring1, Math.cos(a), Math.sin(a), 0.1); }
-        for (let k = 0; k < SEG; k++) { const a = rot + (k + 0.5) * 2 * Math.PI / SEG; put(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72, ring2, Math.cos(a), Math.sin(a), 0.6); }
-        put(0, 0, th, 0, 0, 1);
-        for (let k = 0; k < SEG; k++) {
-          const a = v0 + 1 + k, b = v0 + 1 + (k + 1) % SEG, a2 = v0 + 1 + SEG + k, b2 = v0 + 1 + SEG + (k + 1) % SEG, top = v0 + 1 + 2 * SEG;
-          idx[pi++] = v0; idx[pi++] = b; idx[pi++] = a;
-          idx[pi++] = a; idx[pi++] = b; idx[pi++] = a2;
-          idx[pi++] = b; idx[pi++] = b2; idx[pi++] = a2;
-          idx[pi++] = a2; idx[pi++] = b2; idx[pi++] = top;
-        }
-        if (!this.mobile) { // trunk: 4-sided prism
-          const t0 = trunkPos.length / 3, tr = Math.max(0.15, th * 0.025);
-          for (const u of [0, crownBase + 0.5]) for (let k = 0; k < 4; k++) {
-            const a = k * Math.PI / 2 + rot, e = Math.cos(a) * tr, n = Math.sin(a) * tr;
-            trunkPos.push(bx + E[0] * e + Nn[0] * n + U[0] * u, by + E[1] * e + Nn[1] * n + U[1] * u, bz + E[2] * e + Nn[2] * n + U[2] * u);
-            trunkNrm.push(E[0] * Math.cos(a) + Nn[0] * Math.sin(a), E[1] * Math.cos(a) + Nn[1] * Math.sin(a), E[2] * Math.cos(a) + Nn[2] * Math.sin(a));
-          }
-          for (let k = 0; k < 4; k++) { const a = t0 + k, b = t0 + (k + 1) % 4; trunkIdx.push(a, b, a + 4, b, b + 4, a + 4); }
-        }
-      });
-      if (!g.length) return;
-      crownInstances.push(new Cesium.GeometryInstance({
-        id: { kind: "trees" },
-        geometry: makeGeometry(pos, nrm, idx),
-        attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(C(shades[gi])) },
-      }));
-    });
-    if (trunkPos.length) crownInstances.push(new Cesium.GeometryInstance({
-      id: { kind: "trees" },
-      geometry: makeGeometry(new Float64Array(trunkPos), new Float32Array(trunkNrm), new Uint32Array(trunkIdx)),
-      attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(C("#5a4330")) },
-    }));
-    this.treeCount = groups.reduce((a, g) => a + g.length, 0);
-    this.treePrimitive = this.viewer.scene.primitives.add(new Cesium.Primitive({
-      geometryInstances: crownInstances,
-      appearance: new Cesium.PerInstanceColorAppearance({ translucent: false, closed: false }),
-      shadows: this.mobile ? Cesium.ShadowMode.DISABLED : Cesium.ShadowMode.CAST_ONLY,
-      asynchronous: false,
-      compressVertices: false,
-    }));
-  }
-}
-
-function makeGeometry(pos, nrm, idx) {
-  return new Cesium.Geometry({
-    attributes: {
-      position: new Cesium.GeometryAttribute({ componentDatatype: Cesium.ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: pos }),
-      normal: new Cesium.GeometryAttribute({ componentDatatype: Cesium.ComponentDatatype.FLOAT, componentsPerAttribute: 3, values: nrm }),
-    },
-    indices: idx,
-    primitiveType: Cesium.PrimitiveType.TRIANGLES,
-    boundingSphere: Cesium.BoundingSphere.fromVertices(pos),
-  });
 }
 
 function bboxOf(ring) {
@@ -581,4 +375,3 @@ function pointInRing(x, y, ring) {
   }
   return inside;
 }
-window.__CL = CampusLayers; // timing hook for automated checks

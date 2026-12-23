@@ -7,7 +7,7 @@ import { archMedallion, capitalCarving, cornerSculpture, crownSculptures, pavili
   pavilionRelief, spandrelSculpture, tabletEagle } from "./gate_sculpture.js";
 const Cesium = window.Cesium;
 
-const STONE = hex("#ebe7de"), COLC = hex("#f3f0e9"), STAT = hex("#f6f4ef"), COF = hex("#ddd6c8");
+const STONE = hex("#d9d7d2"), COLC = hex("#e4e2dd"), STAT = hex("#f6f4ef"), COF = hex("#c9c6bf");
 
 /** Stylised statue (stone): standing, torch-bearer or seated figure of height h. */
 export function figure(G, s, t, z, h, kind, col = STAT) {
@@ -119,15 +119,16 @@ export function buildGateModel(gate, dem) {
       const tout = tf * (tW + (3 - k) * 0.38);
       G.box({ s0: c0, s1: c1, t0: Math.min(tf * tW, tout), t1: Math.max(tf * tW, tout), z0: low, z1: 0.7 * (k + 1) / 3, col: STONE });
     }
-    // 4 coupled pairs of columns per row (counted in the frontal photograph), front and back rows
+    // 4 columns per row, front and back rows (campus-side aerial photographs, street view of June 2026)
     const n = 4;
     for (let k = 0; k < n; k++) {
       const pc = c0 + (k + 0.5) * (c1 - c0) / n;
-      for (const sc of [pc - 0.82, pc + 0.82]) for (const tc of [-tW + 0.62, tW - 0.62]) {
-        G.box({ s0: sc - 0.55, s1: sc + 0.55, t0: tc - 0.55, t1: tc + 0.55, z0: 0.7, z1: 1.05, col: COLC, sty: STY.STATUE });
-        G.cyl({ s: sc, t: tc, z0: 1.05, z1: 8.0, r0: 0.44, r1: 0.38, seg: 16, col: COLC });
-        G.box({ s0: sc - 0.55, s1: sc + 0.55, t0: tc - 0.55, t1: tc + 0.55, z0: 8.0, z1: 8.3, col: COLC, sty: STY.CORNICE });
-        capitalCarving(G, sc, tc, 7.48, 0.397, 0.53);
+      for (const tc of [-tW + 0.72, tW - 0.72]) {
+        const sc = pc;
+        G.box({ s0: sc - 0.7, s1: sc + 0.7, t0: tc - 0.7, t1: tc + 0.7, z0: 0.7, z1: 1.05, col: COLC, sty: STY.STATUE });
+        G.cyl({ s: sc, t: tc, z0: 1.05, z1: 8.0, r0: 0.56, r1: 0.48, seg: 18, col: COLC });
+        G.box({ s0: sc - 0.7, s1: sc + 0.7, t0: tc - 0.7, t1: tc + 0.7, z0: 8.0, z1: 8.3, col: COLC, sty: STY.CORNICE });
+        capitalCarving(G, sc, tc, 7.36, 0.5, 0.66);
       }
     }
     G.box({ s0: c0, s1: c1, t0: -tW + 0.05, t1: tW - 0.05, z0: 8.3, z1: 10.35, col: STONE, sty: STY.CORNICE, bottom: true });
@@ -189,7 +190,7 @@ export function buildLibraryModel(lib, rec, dem) {
   const toST = ([e, n]) => [(e - px0) * dx + (n - py0) * dy, -((e - px0) * ox + (n - py0) * oy)];
   const flen = lib.facade_len_m, pav = lib.pavilion_len_m, dep = lib.portico_depth_m;
   const topZ = rec.top - fg, baseZ = rec.base - fg, datum = rec.props.ground_min_m + N - fg;
-  const P = 2.4, Hc = topZ - 4.4;
+  const P = 3.0, Hc = topZ - 4.4;
   const LIBC = hex("#e7e4dd"), ROOF = hex("#a5a7a3"), COLL = hex("#efece6");
   // ---- main mass (footprint minus portico recess), facade styles by edge role ----
   const ring_ = lib.mass_m.slice(0, -1);
@@ -202,16 +203,16 @@ export function buildLibraryModel(lib, rec, dem) {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (len < 0.05) continue;
     const [sa, ta] = toST(a), [sb, tb] = toST(b);
-    let sty = STY.GRANITE, fh = 4.2, bw = 4.0, zref = datum;
-    if (Math.abs(ta) < 0.5 && Math.abs(tb) < 0.5) { sty = STY.PAVILION; zref = 0; }
-    else if (Math.abs(ta - dep) < 0.5 && Math.abs(tb - dep) < 0.5) { sty = STY.PORTICO; bw = pitch; zref = P; }
+    let sty = STY.FINS, fh = 4.2, bw = 2.6, zref = datum;
+    if (Math.abs(ta) < 0.5 && Math.abs(tb) < 0.5) { sty = STY.PAVILION; zref = P; }
+    else if (Math.abs(ta - dep) < 0.5 && Math.abs(tb - dep) < 0.5) { sty = STY.PORTICO; bw = pitch; fh = (Hc - P) / 3; zref = P; }
     else if (Math.abs(sa - sb) < 0.5 && Math.min(ta, tb) < dep + 0.5 && Math.max(ta, tb) < dep + 0.5) { sty = STY.ASHLAR; zref = 0; }
     const nx = (b[1] - a[1]) / len * (ccw ? 1 : -1), ny = -(b[0] - a[0]) / len * (ccw ? 1 : -1);
     const nrm = f.dir(nx, ny, 0);
     const H = topZ - zref;
     const gA = (() => { const [lo, la] = f.lonlat(a[0], a[1]); return dem.heightEllipsoid(lo, la) - fg - datum; })();
     const gB = (() => { const [lo, la] = f.lonlat(b[0], b[1]); return dem.heightEllipsoid(lo, la) - fg - datum; })();
-    const gl = sty === STY.GRANITE ? [gA, gB] : [-99, -99];
+    const gl = sty === STY.FINS ? [gA, gB] : [-99, -99];
     const W = [...LIBC, 1];
     const v = (p, z, u, g) => mesh.v(f.pt(p[0], p[1], z), nrm, u, z - zref, W, [fh, bw, sty, H], [len, g]);
     const i0 = v(a, baseZ, 0, gl[0]), i1 = v(b, baseZ, len, gl[1]), i2 = v(b, topZ, len, gl[1]), i3 = v(a, topZ, 0, gl[0]);
@@ -224,7 +225,26 @@ export function buildLibraryModel(lib, rec, dem) {
   for (let k = 0; k < tri.length; k += 3) mesh.tri(rid[tri[k]], rid[tri[k + 1]], rid[tri[k + 2]]);
 
   // ---- portico: podium, 17 giant columns, entablature + attic, continuous cornice ----
-  A.box({ s0: pav, s1: flen - pav, t0: 0, t1: dep, z0: baseZ, z1: P, col: LIBC, faces: { back: null } });
+  A.box({ s0: pav, s1: flen - pav, t0: 0, t1: dep, z0: baseZ, z1: P, col: LIBC, faces: { back: null, front: STY.RUSTIC } });
+  // end pavilions (street view): rough granite base with a small arched opening, half-columns beside the great arch, paired windows
+  const STONE = hex("#aeaca6"), PANE = hex("#46616f"), FRAME = hex("#55585a");
+  for (const p0 of [0, flen - pav]) {
+    const m = p0 + pav / 2;
+    A.box({ s0: p0 - 0.3, s1: p0 + pav + 0.1, t0: -0.45, t1: 0.2, z0: baseZ, z1: P - 0.25, col: STONE, sty: STY.RUSTIC });
+    A.box({ s0: p0 - 0.45, s1: p0 + pav + 0.2, t0: -0.6, t1: 0.2, z0: P - 0.25, z1: P, col: LIBC, sty: STY.ASHLAR });
+    A.box({ s0: m - 0.75, s1: m + 0.75, t0: -0.5, t1: -0.4, z0: datum + 0.1, z1: 1.35, col: hex("#1c2226"), sty: STY.STATUE });
+    A.cylBetween([m, -0.5, 1.35], [m, -0.44, 1.35], 0.75, hex("#1c2226"), STY.STATUE, 16);
+    for (const q of [-1, 1]) {
+      A.cyl({ s: m + q * 4.15, t: -0.12, z0: P + 0.45, z1: Hc, r0: 0.66, r1: 0.58, seg: 16, col: COLL });
+      A.box({ s0: m + q * 4.15 - 0.8, s1: m + q * 4.15 + 0.8, t0: -0.92, t1: 0.1, z0: P, z1: P + 0.45, col: COLL, sty: STY.STATUE });
+      A.box({ s0: m + q * 4.15 - 0.8, s1: m + q * 4.15 + 0.8, t0: -0.85, t1: 0.1, z0: Hc, z1: Hc + 0.35, col: COLL, sty: STY.CORNICE });
+      for (const z of [P + 2.0, P + 7.6]) {
+        const s = m + q * 5.85;
+        A.box({ s0: s - 0.72, s1: s + 0.72, t0: -0.06, t1: 0.02, z0: z, z1: z + 2.5, col: FRAME, sty: STY.STATUE });
+        for (const d of [-0.33, 0.33]) A.box({ s0: s + d - 0.28, s1: s + d + 0.28, t0: -0.09, t1: 0, z0: z + 0.08, z1: z + 2.42, col: PANE, sty: STY.GLASS });
+      }
+    }
+  }
   for (let k = 0; k < ncol; k++) {
     const s = pav + 2.2 + k * pitch, t = 1.15;
     A.box({ s0: s - 0.95, s1: s + 0.95, t0: t - 0.95, t1: t + 0.95, z0: P, z1: P + 0.55, col: COLL, sty: STY.STATUE });
@@ -238,21 +258,29 @@ export function buildLibraryModel(lib, rec, dem) {
 
   // ---- grand stairs down to the plaza ----
   const foot = lib.stair_foot_ground_m - lib.facade_ground_m[0];
-  const W = 0.38 * flen, c = flen / 2;
-  const nSt = Math.max(4, Math.ceil((P - foot) / 0.3)), rise = (P - foot) / nSt, tread = 0.55;
+  const W = 0.43 * flen, c = flen / 2;
+  const nSt = Math.max(4, Math.round((P - foot) / 0.155)), rise = (P - foot) / nSt, tread = 0.36;      // about 20 low steps (photographs)
   for (let k = 0; k < nSt; k++) {
     A.box({ s0: c - W / 2, s1: c + W / 2, t0: -(nSt - k) * tread, t1: 0, z0: foot - 0.6, z1: foot + (k + 1) * rise, col: LIBC, sty: STY.ASHLAR, faces: { back: null } });
   }
-  for (const sc of [c - W / 2 - 1.2, c + W / 2]) A.box({ s0: sc, s1: sc + 1.2, t0: -nSt * tread - 0.4, t1: 0, z0: foot - 0.6, z1: P + 0.9, col: LIBC });
+  // cheek walls: level along the platform, then sloping down with the steps
+  for (const sc of [c - W / 2 - 1.1, c + W / 2]) {
+    const run = nSt * tread, prof = [[-run - .9, foot - .6], [0, foot - .6], [0, P + .75], [-.9, P + .75], [-run - .1, foot + .95], [-run - .9, foot + .95]];
+    new Local(mesh, f, [-lib.facade_out[0], -lib.facade_out[1]], [px0 + dx * sc, py0 + dy * sc]).profile(prof, 0, 1.1 * Math.sign(-lib.facade_out[0] * dy + lib.facade_out[1] * dx) || 1.1, LIBC, STY.ASHLAR);
+  }
 
   // ---- roof penthouse + skylights ----
   let cs = 0, ct = 0;
   for (const p of ring_) { const [s, t] = toST(p); cs += s; ct += t; }
   cs /= ring_.length; ct /= ring_.length;
-  A.box({ s0: cs - 0.2 * flen, s1: cs + 0.2 * flen, t0: ct - 8, t1: ct + 8, z0: topZ - 0.9, z1: topZ + 3.2, col: LIBC, sty: STY.ASHLAR });
-  A.box({ s0: cs - 0.2 * flen - 0.3, s1: cs + 0.2 * flen + 0.3, t0: ct - 8.3, t1: ct + 8.3, z0: topZ + 3.2, z1: topZ + 3.6, col: COLL, sty: STY.CORNICE });
+  // long set-back attic with a row of windows (photographs)
+  A.fh = 3.5; A.bw = 3.6;
+  A.box({ s0: c - 0.27 * flen, s1: c + 0.27 * flen, t0: 7, t1: ct + 8, z0: topZ - 0.9, z1: topZ + 2.6, col: LIBC, sty: STY.ENGINEERING_WING });
+  A.fh = A.bw = undefined;
+  A.box({ s0: c - 0.27 * flen - 0.3, s1: c + 0.27 * flen + 0.3, t0: 6.7, t1: ct + 8.3, z0: topZ + 2.6, z1: topZ + 3.0, col: COLL, sty: STY.CORNICE });
   for (let k = 0; k < 6; k++) for (const tt of [ct - 13, ct + 13]) {
     const s = cs - 0.3 * flen + k * 0.12 * flen;
+    if (tt < ct && Math.abs(s - c) < 0.29 * flen) continue;
     A.cyl({ s, t: tt, z0: topZ - 0.9, z1: topZ + 0.8, r0: 1.4, r1: 0.25, seg: 4, a0: Math.PI / 4, col: hex("#cfd8dc"), sty: STY.STATUE });
   }
   return { mesh, topEll: rec.top + 3.6 };
@@ -292,8 +320,8 @@ export function buildTheatre(th, dem) {
   const mesh = new Mesh();
   const ax = [-th.to_pond_en[0], -th.to_pond_en[1]];          // s axis points into the cavea (uphill)
   const G = new Local(mesh, f, ax);
-  const SEAT = hex("#eeebe4"), RISE = hex("#dcd7cc"), WALK = hex("#e4e0d8"), STG = hex("#d7d9dc");
-  const deg = Math.PI / 180, SPAN = 100 * deg, gap = 1.3;
+  const SEAT = hex("#bdb6a7"), RISE = hex("#a9a294"), WALK = hex("#cfccc4"), STG = hex("#d3d4d6");
+  const deg = Math.PI / 180, SPAN = (th.half_deg ?? 100) * deg, gap = 1.3;
   const rows = [];
   let r = th.R0_m, k = 0;
   const nApprox = Math.floor((th.Rmax_m - th.R0_m) / th.tread_m);
@@ -327,8 +355,22 @@ export function buildTheatre(th, dem) {
     }
   }
   const last = rows[rows.length - 1];
-  arcBand(G, { r0: last.r1, r1: last.r1 + 2.2, a0: -SPAN - 4 * deg, a1: SPAN + 4 * deg, z0: last.z - 2, z1: last.z, col: WALK, top: STY.ASHLAR });
-  arcBand(G, { r0: last.r1 + 2.2, r1: last.r1 + 2.5, a0: -SPAN - 4 * deg, a1: SPAN + 4 * deg, z0: last.z, z1: last.z + 1.05, col: SEAT, top: STY.ASHLAR, inner: STY.BALUSTRADE, outer: STY.BALUSTRADE });
+  // granite parapet between the last row and the road round the rim: solid panels, square posts and one heavy rail (street view, 2024)
+  const rim = last.r1, STONE = hex("#c3c2be"), PANEL = hex("#a9a8a4"), step = 3.0 / rim;
+  arcBand(G, { r0: rim - 0.2, r1: rim + 1.1, a0: -SPAN, a1: SPAN, z0: last.z - 2, z1: last.z + 0.14, col: STONE, top: STY.STATUE, inner: STY.STATUE, outer: STY.STATUE });
+  const block = (a, wide, thick, z0, z1, col) => {
+    const cs = (rim + 0.45) * Math.cos(a), ct = (rim + 0.45) * Math.sin(a), tE = [-ax[0] * Math.sin(a) - ax[1] * Math.cos(a), -ax[1] * Math.sin(a) + ax[0] * Math.cos(a)];
+    new Local(mesh, f, tE, [ax[0] * cs - ax[1] * ct, ax[1] * cs + ax[0] * ct]).box({ s0: -wide / 2, s1: wide / 2, t0: -thick / 2, t1: thick / 2, z0, z1, col, sty: STY.STATUE });
+  };
+  const bays = Math.round(2 * SPAN / step);
+  for (let k = 0; k < bays; k++) {
+    if (k % 9 === 4) continue;                                                      // openings at the aisles
+    const a0 = -SPAN + k * 2 * SPAN / bays, q = 2 * SPAN / bays;
+    arcBand(G, { r0: rim + 0.13, r1: rim + 0.77, a0: a0 + 0.001, a1: a0 + q - 0.001, z0: last.z + 0.92, z1: last.z + 1.12, col: STONE, top: STY.STATUE, inner: STY.STATUE, outer: STY.STATUE, bottom: STY.STATUE, sides: STY.STATUE });
+    block(a0 + q * 0.5, 1.0, 0.42, last.z + 0.1, last.z + 0.93, STONE);
+    for (const u of [0.03, 0.24, 0.76, 0.97]) block(a0 + q * u, u < 0.1 || u > 0.9 ? 0.3 : 0.2, 0.4, last.z + 0.1, last.z + 0.93, STONE);
+    for (const v of [-1, 1]) block(a0 + q * 0.5, 0.74, 0.44, last.z + 0.24, last.z + 0.8, PANEL);
+  }
   arcBand(G, { r0: rows[kd].r1 - 0.3, r1: rows[kd].r1, a0: -SPAN, a1: SPAN, z0: rows[kd].z, z1: rows[kd].z + 0.95, col: SEAT, top: STY.ASHLAR, inner: STY.BALUSTRADE, outer: STY.BALUSTRADE });
   for (const a of [-SPAN, SPAN]) {
     const sg = Math.sign(a);
@@ -336,10 +378,10 @@ export function buildTheatre(th, dem) {
   }
   arcBand(G, { r0: 0, r1: th.R0_m, a0: -Math.PI / 2, a1: Math.PI / 2, z0: -1.2, z1: 0.05, col: WALK, top: STY.ASHLAR, inner: null, sides: null });
   const pondZ = th.pond.ground_min_m - th.orchestra_ground_m;
-  arcBand(G, { r0: 0, r1: 12.2, a0: Math.PI / 2, a1: 1.5 * Math.PI, z0: pondZ - 0.5, z1: 0.05, col: WALK, top: STY.ASHLAR, inner: null, outer: STY.GRANITE, sides: null });
-  arcBand(G, { r0: 0, r1: 11.4, a0: Math.PI / 2, a1: 1.5 * Math.PI, z0: 0.05, z1: 0.4, col: STG, top: STY.ASHLAR, inner: null, sides: STY.ASHLAR });
-  arcBand(G, { r0: 0, r1: 10.9, a0: Math.PI / 2, a1: 1.5 * Math.PI, z0: 0.4, z1: 0.75, col: STG, top: STY.ASHLAR, inner: null, sides: STY.ASHLAR });
-  const Rc = 9.4, half = 58 * deg, zc0 = 0.75, zc1 = 7.6;
+  arcBand(G, { r0: 0, r1: 15.6, a0: Math.PI / 2, a1: 1.5 * Math.PI, z0: pondZ - 0.5, z1: 0.05, col: WALK, top: STY.ASHLAR, inner: null, outer: STY.GRANITE, sides: null });
+  arcBand(G, { r0: 0, r1: 14.9, a0: Math.PI / 2, a1: 1.5 * Math.PI, z0: 0.05, z1: 0.4, col: STG, top: STY.ASHLAR, inner: null, sides: STY.ASHLAR });
+  arcBand(G, { r0: 0, r1: 14.4, a0: Math.PI / 2, a1: 1.5 * Math.PI, z0: 0.4, z1: 0.75, col: STG, top: STY.ASHLAR, inner: null, sides: STY.ASHLAR });
+  const Rc = 11.6, half = 66 * deg, zc0 = 0.75, zc1 = 7.6;
   const COL = hex("#e9e7e1");
   for (const [rr, nCol] of [[Rc, 10], [Rc + 1.7, 8]]) {
     for (let j = 0; j < nCol; j++) {
@@ -585,7 +627,7 @@ export function buildArtDesign(ad, rec, dem) {
   }
   const G = new Local(mesh, f, dir, p0);
   const WH = hex("#f2f0ea"), TRIM = hex("#f8f7f3"), ROOF = hex("#b9bcbc"), DARKW = hex("#3d3f42");
-  const len = ad.front_len_m, dep = ad.depth_m, c = len / 2;
+  const len = ad.front_len_m, dep = ad.depth_m, c = len * 0.464;      // the portico sits a little west of the middle
   const groundZ = (rec.props.ground_min_m + rec.N) - f.h;
   const HB = 10.5;
   // two-storey base on the real footprint
@@ -599,7 +641,25 @@ export function buildArtDesign(ad, rec, dem) {
   G.box({ s0: 0, s1: len, t0: -1.8, t1: 0.3, z0: 9.2, z1: 10.6, col: WH, sty: STY.CORNICE, bottom: true });
   G.box({ s0: 0, s1: len, t0: -1.6, t1: -1.3, z0: 10.6, z1: 11.5, col: TRIM, sty: STY.BALUSTRADE });
   // central temple portico with pediment + medallion
-  G.box({ s0: c - 11, s1: c + 11, t0: -3.0, t1: 0.5, z0: 0, z1: 13.2, col: WH, sty: STY.GRANITE, faces: { front: STY.GRANITE } });
+  // recessed ground floor with the doors, three framed windows above it (photograph)
+  G.box({ s0: c - 11, s1: c + 11, t0: -3.0, t1: 0.5, z0: 5.6, z1: 13.2, col: WH, sty: STY.ASHLAR, bottom: true });
+  G.box({ s0: c - 11, s1: c + 11, t0: -0.2, t1: 0.5, z0: 0, z1: 5.6, col: WH, sty: STY.ASHLAR });
+  G.box({ s0: c - 3.2, s1: c + 3.2, t0: -0.3, t1: -0.15, z0: 1.62, z1: 4.7, col: hex("#2b3437"), sty: STY.STATUE });
+  for (let k = 0; k <= 6; k++) G.box({ s0: c - 3.2 + k * 1.067 - 0.05, s1: c - 3.2 + k * 1.067 + 0.05, t0: -0.36, t1: -0.2, z0: 1.62, z1: 4.7, col: hex("#8d9290"), sty: STY.STATUE });
+  for (const ds of [-6.6, 0, 6.6]) {
+    G.box({ s0: c + ds - 1.45, s1: c + ds + 1.45, t0: -3.22, t1: -2.98, z0: 7.0, z1: 11.6, col: TRIM, sty: STY.STATUE });
+    G.box({ s0: c + ds - 1.8, s1: c + ds + 1.8, t0: -3.45, t1: -2.98, z0: 6.55, z1: 7.0, col: TRIM, sty: STY.CORNICE, bottom: true });
+    G.profile(Array.from({ length: 15 }, (_, k) => [c + ds + 1.45 * Math.cos(k * Math.PI / 14), 11.55 + 1.2 * Math.sin(k * Math.PI / 14)]), -3.24, -2.98, TRIM);
+    G.profile(Array.from({ length: 13 }, (_, k) => [c + ds + 1.05 * Math.cos(k * Math.PI / 12), 11.6 + 0.8 * Math.sin(k * Math.PI / 12)]), -3.27, -3.0, hex("#cfcdc7"));
+    G.box({ s0: c + ds - 0.22, s1: c + ds + 0.22, t0: -3.36, t1: -3.0, z0: 12.3, z1: 13.0, col: TRIM, sty: STY.STATUE });
+    G.box({ s0: c + ds - 0.95, s1: c + ds + 0.95, t0: -3.28, t1: -3.1, z0: 7.3, z1: 11.3, col: hex("#4a5c63"), sty: STY.GLASS });
+    for (const q of [-0.32, 0.32]) G.box({ s0: c + ds + q - 0.04, s1: c + ds + q + 0.04, t0: -3.33, t1: -3.2, z0: 7.3, z1: 11.3, col: TRIM, sty: STY.STATUE });
+    for (const z of [8.6, 9.9]) G.box({ s0: c + ds - 0.95, s1: c + ds + 0.95, t0: -3.33, t1: -3.2, z0: z - 0.04, z1: z + 0.04, col: TRIM, sty: STY.STATUE });
+  }
+  for (const q of [-1, 1]) {                               // planters with a clipped pine in the stairs
+    G.box({ s0: c + q * 4.4 - 1.1, s1: c + q * 4.4 + 1.1, t0: -9.2, t1: -5.6, z0: -0.8, z1: 1.75, col: TRIM, sty: STY.ASHLAR });
+    G.sphere({ s: c + q * 4.4, t: -7.4, z: 2.3, r: 1.35, sz: 0.5, jit: 0.16, col: hex("#47682f"), sty: STY.FOLIAGE, seg: 12 });
+  }
   for (const ds of [-9.9, -3.3, 3.3, 9.9]) {
     G.box({ s0: c + ds - 1.0, s1: c + ds + 1.0, t0: -5.2, t1: -3.2, z0: 0, z1: 1.6, col: TRIM, sty: STY.ASHLAR });
     G.cyl({ s: c + ds, t: -4.2, z0: 1.6, z1: 13.2, r0: 0.78, r1: 0.68, seg: 18, col: TRIM });
@@ -611,14 +671,18 @@ export function buildArtDesign(ad, rec, dem) {
   const sl = Math.atan2(3.6, 11.6);
   G.quad([c - 11.6, -5.4, 14.6], [c, -5.4, 18.2], [c, 0.5, 18.2], [c - 11.6, 0.5, 14.6], [-Math.sin(sl), 0, Math.cos(sl)], [[0, 0], [12, 0], [12, 6], [0, 6]], ROOF, STY.ASHLAR, 4, 12);
   G.quad([c, -5.4, 18.2], [c + 11.6, -5.4, 14.6], [c + 11.6, 0.5, 14.6], [c, 0.5, 18.2], [Math.sin(sl), 0, Math.cos(sl)], [[0, 0], [12, 0], [12, 6], [0, 6]], ROOF, STY.ASHLAR, 4, 12);
-  G.cylBetween([c, -5.45, 16.0], [c, -5.7, 16.0], 0.85, DARKW, STY.BRONZE, 18);
+  const round = (s, z, r, from = 0, to = 2 * Math.PI, n = 28) => Array.from({ length: n + 1 }, (_, k) => { const q = from + (to - from) * k / n; return [s + r * Math.cos(q), z + r * Math.sin(q)]; });
+  G.profile(round(c, 16.0, 1.05).slice(0, -1), -5.62, -5.4, hex("#363f49"));              // clock in the pediment
+  G.profile(round(c, 16.0, 0.88).slice(0, -1), -5.66, -5.6, hex("#5d6a75"));
+  for (let k = 0; k < 12; k++) { const q = k * Math.PI / 6; G.cylBetween([c + 0.62 * Math.cos(q), -5.68, 16 + 0.62 * Math.sin(q)], [c + 0.79 * Math.cos(q), -5.68, 16 + 0.79 * Math.sin(q)], 0.035, hex("#e8e6df"), STY.STATUE, 4); }
+  for (const [q, r] of [[1.05, 0.62], [2.62, 0.42]]) G.cylBetween([c, -5.69, 16], [c + r * Math.cos(q), -5.69, 16 + r * Math.sin(q)], 0.04, hex("#f2f0ea"), STY.STATUE, 4);
   // grand stairs
-  const nSt = 6;
-  for (let k = 0; k < nSt; k++) G.box({ s0: c - 15, s1: c + 15, t0: -5.4 - (nSt - k) * 0.5, t1: -5.0, z0: -0.8, z1: (k + 1) * 0.27, col: TRIM, sty: STY.ASHLAR });
+  const nSt = 10;
+  for (let k = 0; k < nSt; k++) G.box({ s0: c - 15, s1: c + 15, t0: -5.4 - (nSt - k) * 0.36, t1: -0.2, z0: -0.8, z1: (k + 1) * 0.16, col: TRIM, sty: STY.ASHLAR });
   // main block + corner towers + loggia
-  const s0 = len * 0.16, s1 = len * 0.84, t0 = dep * 0.3, t1 = Math.min(dep - 4, t0 + 26);
-  G.fh = 3.4; G.bw = 3.1;   // ~8 storeys of arched windows
-  G.box({ s0, s1, t0, t1, z0: HB - 0.6, z1: 36, col: WH, sty: STY.GRANITE, top: false });
+  const s0 = c - 40.5, s1 = c + 40.5, t0 = dep * 0.22, t1 = t0 + 21;
+  G.fh = 3.4; G.bw = 2.9;   // storeys of rectangular windows, the top row arched (photograph)
+  G.box({ s0, s1, t0, t1, z0: HB - 0.6, z1: 36, col: WH, sty: STY.ROWS, top: false });
   G.fh = undefined; G.bw = undefined;
   G.box({ s0: s0 + 0.2, s1: s1 - 0.2, t0: t0 + 0.2, t1: t1 - 0.2, z0: 35.3, z1: 35.4, col: ROOF, sty: STY.ASHLAR });
   for (const [a, b] of [[s0 - 1, s0 + 9], [s1 - 9, s1 + 1]]) {

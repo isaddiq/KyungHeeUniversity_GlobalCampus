@@ -36,7 +36,7 @@ function verify(items, manifest, bytes) {
   return maxPos;
 }
 
-/** groups: subset of ["buildings", "ground_objects", "ground"]. */
+/** groups: subset of ["buildings", "ground_objects"]. */
 export async function bake(groups) {
   const dem = await loadDem(`${DATA}/terrain`);
   const details = await json(`${DATA}/campus_details.json`);
@@ -45,7 +45,7 @@ export async function bake(groups) {
   const t0 = performance.now();
 
   if (groups.includes("buildings")) {
-    const fc = await json(`${DATA}/buildings_campus.geojson`).catch(() => json(`${DATA}/buildings.geojson`));
+    const fc = await json(`${DATA}/buildings_campus.geojson`);
     const recs = fc.features.filter((f) => f.properties.in_campus).map((f) => buildingRec(f, dem));
     const items = buildKhuItems(dem, recs, details);
     const { manifest, bytes } = encodeGroup("buildings", items);
@@ -54,36 +54,12 @@ export async function bake(groups) {
   }
 
   if (groups.includes("ground_objects")) {
-    // cherries are ground objects too (separate layer toggle on the site, told apart by kind)
-    const items = [...groundObjectItems(dem, ground.objects), ...groundObjectItems(dem, ground.cherries)];
+    const items = groundObjectItems(dem, ground.objects);
     const { manifest, bytes } = encodeGroup("ground_objects", items);
     verify(items, manifest, bytes);
     out.ground_objects = { manifest, b64: toBase64(bytes) };
   }
 
-  if (groups.includes("ground")) {
-    // Validate every surface polygon once, here, instead of on every page load: a polygon whose Cesium
-    // geometry comes out empty would be dropped inside a batch and shift the colours of the ones after it.
-    const fills = [];
-    let dropped = 0;
-    for (const f of ground.fills) {
-      let ok = false;
-      try {
-        const g = new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(
-          Cesium.Cartesian3.fromDegreesArray(f.c[0].slice(0, -1).flat()),
-          f.c.slice(1).map((h) => new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(h.slice(0, -1).flat())))) });
-        ok = !!Cesium.PolygonGeometry.createGeometry(g);
-      } catch { ok = false; }
-      if (ok) fills.push(f); else dropped++;
-    }
-    out.ground = {
-      data: {
-        note: ground.note + " [baked copy: polygons validated offline (" + dropped + " degenerate dropped); 3D objects are in the baked ground_objects group, only the fountains stay for their water surfaces]",
-        fills, lines: ground.lines, objects: (ground.objects ?? []).filter((o) => o.k === "fountain"), cherries: ground.cherries,
-      },
-      dropped,
-    };
-  }
   out.ms = Math.round(performance.now() - t0);
   return out;
 }
