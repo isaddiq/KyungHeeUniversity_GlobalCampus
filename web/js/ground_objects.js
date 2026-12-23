@@ -666,9 +666,9 @@ function flights(mesh, o, dem) {
   const steelRail = o.rail === "steel";
   P.slice(1).forEach((b, i) => {
     const a = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), G = new Local(mesh, f, [(b[0] - a[0]) / L, (b[1] - a[1]) / L], a);
-    const z0 = Z[i], rise = Z[i + 1] - z0, w = o.w[i] / 2, n = Math.max(1, Math.round(rise / 0.16)), over = rise ? 0.02 : w * 0.5;
+    const z0 = Z[i], rise = Z[i + 1] - z0, w = o.w[i] / 2, n = Math.max(1, Math.round(rise / 0.16)), over = rise ? 0.02 : w * 0.5, back = i && Z[i] > Z[i - 1] ? 0.02 : over;      // a landing must not lie over the flight below it
     for (let j = 0; j < n; j++) {
-      G.box({ s0: j * L / n - (rise ? 0 : over), s1: (j + 1) * L / n + over, t0: -w, t1: w, z0: z0 - 2.2, z1: z0 + rise * (j + 1) / n, col: j % 2 ? stone : dark, sty: STY.STATUE });
+      G.box({ s0: j * L / n - (rise ? 0 : back), s1: (j + 1) * L / n + over, t0: -w, t1: w, z0: z0 - 2.2, z1: z0 + rise * (j + 1) / n, col: j % 2 ? stone : dark, sty: STY.STATUE });
       if (rise) G.box({ s0: j * L / n - 0.03, s1: j * L / n + 0.02, t0: -w, t1: w, z0: z0 + rise * (j + 1) / n - 0.045, z1: z0 + rise * (j + 1) / n + 0.004, col: cheek, sty: STY.STATUE });
     }
     const h = (s) => z0 + rise * Math.min(1, Math.max(0, s / L));
@@ -680,7 +680,7 @@ function flights(mesh, o, dem) {
         for (const [up, r] of [[1.12, 0.034], [0.92, 0.018], [0.3, 0.018]]) R.cylBetween(at_(0, up), at_(L, up), r, steel, STY.STATUE, 5);
         for (let s = 0.17; s < L; s += 0.17) R.cylBetween(at_(s, 0.3), at_(s, 0.92), 0.01, steel, STY.STATUE, 3);
       } else {
-        const t0 = side > 0 ? w : -w - 0.45, t1 = t0 + 0.45, za = z0 + 0.42, zb = za + rise, s0 = i ? -over : -0.5, s1 = L + over;
+        const t0 = side > 0 ? w : -w - 0.45, t1 = t0 + 0.45, za = z0 + 0.42, zb = za + rise, s0 = i ? -back : -0.5, s1 = L + over;
         for (const [t, d] of [[t0, -1], [t1, 1]]) G.quad([s0, t, za - 2.6], [s1, t, zb - 2.6], [s1, t, zb], [s0, t, za], [0, d, 0], [[s0, 0], [s1, 0], [s1, 2.6], [s0, 2.6]], cheek, STY.STATUE, 2.6, L);
         G.quad([s0, t0, za], [s1, t0, zb], [s1, t1, zb], [s0, t1, za], [0, 0, 1], [[s0, 0], [s1, 0], [s1, .45], [s0, .45]], cheek, STY.STATUE, .45, L);
         if (!i) G.box({ s0: -1.3, s1: 0.15, t0: t0 - 0.2, t1: t1 + 0.2, z0: z0 - 0.4, z1: z0 + 0.75, col: cheek, sty: STY.ASHLAR });
@@ -843,34 +843,29 @@ function vinePergola(mesh, o, dem) {
   }
 }
 
-/** White stepped court on the Engineering side of the turf: a sunken paved floor below two landings, flanked by two
- *  stairs that spread out towards the road. s runs uphill (east), t to the north; o.rise = road above plaza. */
+/** White stair well between the turf deck and the Engineering road: a flight goes down to the underground car park, and
+ *  walkways with parapets pass on both sides. s runs east (plaza to road), t to the north; o.rise = road above plaza. */
 function stairCourt(mesh, o, dem) {
-  const f = new Frame(...o.p, dem.heightEllipsoid(...o.p)), G = new Local(mesh, f, o.axis), H = o.rise, L = o.length;
-  const white = hex("#e6e3db"), floor = hex("#a9adab"), step = hex("#d9d6cd"), grass = hex("#6f8f45");
-  const wall = (s0, s1, w0, w1, z0, z1, col = white, top = null) => {              // trapezoid block, half widths w0 -> w1
-    const P = [[s0, -w0], [s1, -w1], [s1, w1], [s0, w0]];
-    P.forEach((a, k) => {
-      const b = P[(k + 1) % 4], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      G.quad([...a, z0], [...b, z0], [...b, z1], [...a, z1], [(b[1] - a[1]) / l, -(b[0] - a[0]) / l, 0], [[0, 0], [l, 0], [l, z1 - z0], [0, z1 - z0]], col, STY.STATUE, z1 - z0, l);
-    });
-    G.quad(...P.map((p) => [...p, z1]), [0, 0, 1], P, top ?? col, STY.STATUE, 1, 1);
-  };
-  const w = (s) => 3.6 + 4.6 * s / L;                                               // half width between the stairs
-  wall(-0.5, L * 0.42, w(0), w(L * 0.42), -2, 0.12, white, floor);
-  wall(L * 0.42, L * 0.72, w(L * 0.42), w(L * 0.72), -2, H * 0.44, white, floor);
-  wall(L * 0.72, L + 0.6, w(L * 0.72), w(L), -2, H - 0.9, white, grass);
-  wall(L + 0.3, L + 0.9, w(L), w(L), -2, H + 0.95);                                   // parapet at the road
-  wall(L * 0.42, L * 0.42 + 0.35, w(L * 0.42), w(L * 0.42), H * 0.44, H * 0.44 + 0.9);
-  wall(L * 0.72, L * 0.72 + 0.35, w(L * 0.72), w(L * 0.72), H * 0.44, H + 0.1);
-  const n = Math.round(H / 0.17), len = Math.hypot(L, 4.6), c = L / len, k = 4.6 / len;
+  const f = new Frame(...o.p, dem.heightEllipsoid(...(o.level ?? o.p))), G = new Local(mesh, f, o.axis), H = o.rise, L = o.length, D = o.depth;
+  const white = hex("#e6e3db"), floor = hex("#a9adab"), step = hex("#d9d6cd"), dark = hex("#2b2f31"), leaf = hex("#5f8a3e");
+  const box = (s0, s1, t0, t1, z0, z1, col = white, sty = STY.STATUE) => G.box({ s0, s1, t0, t1, z0, z1, col, sty });
+  const W = 5.2, B = -D - 0.5, at = (s) => H * s / L;                              // half width of the well
+  box(0, L, -W, W, B, -D, floor);
+  for (const q of [-1, 1]) {                                                       // side walls carry the walkways
+    const a = Math.min(q * W, q * (W + 3)), b = Math.max(q * W, q * (W + 3));
+    G.profile([[-0.4, B], [L + 0.4, B], [L + 0.4, at(L) + 0.05], [-0.4, 0.05]], a, b, step);
+    for (const t of [q * W, q * (W + 3)]) G.profile([[-0.4, B], [L + 0.4, B], [L + 0.4, at(L) + 1.0], [-0.4, 1.0]], t - 0.15, t + 0.15, white);
+  }
+  box(-2.0, 0, -W - 3, W + 3, B, 0.04, step);
+  box(-0.3, 0, -W, W, 0, 1.0);                                                     // wall under the plaza with the way into the car park
+  box(0, 0.06, -1.6, 1.6, -D, -D + 2.3, dark);
+  const n = Math.round((D + H) / 0.17), run = 0.31, foot = L - n * run, half = 2.2;
+  for (let k = 0; k < n; k++) box(foot + k * run, foot + (k + 1) * run, -half, half, B, -D + (k + 1) * (D + H) / n, step);
   for (const q of [-1, 1]) {
-    const A = o.axis, ax = [A[0] * c - q * A[1] * k, A[1] * c + q * A[0] * k];        // stair direction in east/north
-    const off = 3.6 + 0.35, S = new Local(mesh, f, ax, [-A[1] * q * off, A[0] * q * off]);
-    const t0 = Math.min(0, q * 3), t1 = Math.max(0, q * 3);
-    for (let j = 0; j < n; j++) S.box({ s0: j * len / n, s1: (j + 1) * len / n, t0, t1, z0: j * H / n - 2.2, z1: (j + 1) * H / n, col: step, sty: STY.STATUE });
-    S.box({ s0: len, s1: len + 1.4, t0, t1, z0: H - 2, z1: H + 0.03, col: step, sty: STY.STATUE });
-    for (const t of [-q * 0.17, q * 3.17]) S.profile([[-0.4, -1.5], [len + 0.4, H - 1.5], [len + 0.4, H + 0.75], [-0.4, 0.75]], t - 0.17, t + 0.17, white);
+    const a = Math.min(q * half, q * W), b = Math.max(q * half, q * W);
+    box(foot + 1.6, L, a, b, B, -D + 1.5);                                          // planted boxes beside the flight
+    for (let s = foot + 2.6; s < L - 0.6; s += 1.5) G.sphere({ s, t: (a + b) / 2, z: -D + 1.75, r: 0.95, col: leaf, sty: STY.FOLIAGE, seg: 7, sz: 0.7, jit: 0.2 });
+    box(L, L + 0.35, a, b, B, H + 1.0);
   }
 }
 

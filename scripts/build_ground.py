@@ -344,12 +344,14 @@ def stair_frame(s, t):
     return x0 + ux * s - uy * t, y0 + uy * s + ux * t
 
 
+STAIR_DEPTH = 3.2          # plaza to the underground car park (estimated)
+
+
 def stair_court_cuts():
-    """Ground kept below the sunken floor and the landing: (polygon in degrees, level, margin)."""
+    """Ground kept below the floor of the stair well: (polygon in degrees, level, margin)."""
     turf = next(q["height_m"] for q in read_json(WEB_DATA / "terrain" / "terrain_mods.json")["base"] if q["id"] == "sports-plaza")
-    rise = ENGINEERING_LEVEL - turf
     part = lambda a, b, w: d(Polygon([stair_frame(a, -w), stair_frame(b, -w), stair_frame(b, w), stair_frame(a, w)]))
-    return [(part(0, 9, 5.5), turf - 0.1, 0.0), (part(9, 14.5, 6.5), turf + 0.44 * rise - 0.4, 0.0), (part(14.5, 17.0, 7), ENGINEERING_LEVEL - 1.4, 0.0)]
+    return [(part(-0.7, 16.8, 5.9), turf - STAIR_DEPTH - 0.3, 0.0)]
 
 
 def turf_access():
@@ -364,8 +366,8 @@ def turf_access():
     (x0, y0), (x1, y1) = (m(Point(p)).coords[0] for p in STAIR_COURT)
     L = math.hypot(x1 - x0, y1 - y0)
     plaza = next(q["height_m"] for q in read_json(WEB_DATA / "terrain" / "terrain_mods.json")["base"] if q["id"] == "sports-plaza")
-    OBJ_EXTRA.append({"k": "stair_court", "id": "turf-engineering-stair", "p": STAIR_COURT[0], "axis": [round((x1 - x0) / L, 6), round((y1 - y0) / L, 6)],
-                      "length": round(L, 2), "rise": round(ENGINEERING_LEVEL - plaza, 2),
+    OBJ_EXTRA.append({"k": "stair_court", "id": "turf-engineering-stair", "p": STAIR_COURT[0], "level": [round(STAIR_COURT[0][0] - 6 / MX, 7), STAIR_COURT[0][1]], "axis": [round((x1 - x0) / L, 6), round((y1 - y0) / L, 6)],
+                      "length": round(L, 2), "rise": round(ENGINEERING_LEVEL - plaza, 2), "depth": STAIR_DEPTH,
                       "source": "overhead photograph in reference folder 05 and winter aerial imagery; dimensions estimated"})
     # The east shelter is replaced by the white pavilion of the Engineering Annex renderings (KHU, 2026): a raised
     # deck at the east end of the plaza with a flat-roofed pavilion, planters, pergola-covered steps down to the

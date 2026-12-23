@@ -371,7 +371,10 @@ export function buildTheatre(th, dem) {
     for (const u of [0.03, 0.24, 0.76, 0.97]) block(a0 + q * u, u < 0.1 || u > 0.9 ? 0.3 : 0.2, 0.4, last.z + 0.1, last.z + 0.93, STONE);
     for (const v of [-1, 1]) block(a0 + q * 0.5, 0.74, 0.44, last.z + 0.24, last.z + 0.8, PANEL);
   }
-  arcBand(G, { r0: rows[kd].r1 - 0.3, r1: rows[kd].r1, a0: -SPAN, a1: SPAN, z0: rows[kd].z, z1: rows[kd].z + 0.95, col: SEAT, top: STY.ASHLAR, inner: STY.BALUSTRADE, outer: STY.BALUSTRADE });
+  for (let j = 0; j < 10; j++) {                          // low wall behind the cross-aisle, open where the upper stairs start
+    const w = 2 * SPAN / 10, o = 0.75 / rows[kd].r1, a = -SPAN + j * w;
+    arcBand(G, { r0: rows[kd].r1 - 0.3, r1: rows[kd].r1, a0: a + (j ? o : 0), a1: a + w - (j < 9 ? o : 0), z0: rows[kd].z, z1: rows[kd].z + 0.95, col: SEAT, top: STY.ASHLAR, inner: STY.BALUSTRADE, outer: STY.BALUSTRADE, sides: STY.ASHLAR });
+  }
   for (const a of [-SPAN, SPAN]) {
     const sg = Math.sign(a);
     for (const row of rows) arcBand(G, { r0: row.r0, r1: row.r1, a0: a + (sg > 0 ? 0 : -0.35 / row.r0), a1: a + (sg > 0 ? 0.35 / row.r0 : 0), z0: row.zb - 1.2, z1: row.z + 1.0, col: SEAT, top: STY.ASHLAR, inner: STY.BALUSTRADE, outer: null, sides: STY.BALUSTRADE });

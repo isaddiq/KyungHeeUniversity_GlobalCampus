@@ -7,6 +7,8 @@ import { ActorLayer } from "./actors.js";
 import { TreeLayer, loadTreeData, KINDS } from "./trees.js";
 import { loadBakedGroup } from "./baked.js";
 import { buildGroundObjects, standsTop } from "./ground_objects.js";
+import { WalkSurface } from "./walk.js";
+import { fetchGz } from "./terrain.js";
 const Cesium = window.Cesium;
 
 export async function loadJSON(url) {
@@ -127,7 +129,8 @@ export class CampusLayers {
 
   /** Kerbs and raised footpaths (curbs.js). */
   loadCurbs() {
-    return this.curbsReady ??= CurbLayer.load(this.viewer, this.dem, this.base).then((c) => {
+    const walk = this.baked?.walk && fetchGz(`${this.base}/baked/${this.baked.walk}`).then((b) => { this.dem.walk = new WalkSurface(b); }).catch((e) => console.warn("stairs are not solid", e));
+    return this.curbsReady ??= Promise.all([CurbLayer.load(this.viewer, this.dem, this.base), walk]).then(([c]) => {
       loadJSON(`${this.base}/steps.json`).then((o) => { this.dem.stands = standsTop(o); }).catch(() => {});
       this.dem.curbs = c;                                      // what people stand on: footing() in curbs.js
       this.viewer.scene.requestRender();

@@ -223,12 +223,14 @@ export class CameraController {
     let side = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
     if (this.mode === "walk") {                                       // the walker carries its own camera
       if (!this.player) return;
+      // pictures come at slightly uneven times; even steps look smoother than exact ones, and none of the time gets lost
+      this.even = Math.abs(dt - (this.even ?? dt)) > .05 ? dt : (this.even ?? dt) + (dt - (this.even ?? dt)) * .2;
       const { dx, dy } = this.look, { x, y } = this.stick;
       this.look.dx = this.look.dy = 0;
       let turn = (k.has("ArrowRight") ? 1 : 0) - (k.has("ArrowLeft") ? 1 : 0);
       if (this.player.driving) { side = CMath.clamp(side + turn, -1, 1); turn = 0; }
       if (x || y) { side = x; fwd = y; }
-      this.player.tick(dt, { fwd, side, run: run || (!this.player.driving && Math.hypot(x, y) > 0.92), brake: k.has("Space"), dx: dx + turn * 620 * dt, dy });
+      this.player.tick(this.even, { fwd, side, run: run || (!this.player.driving && Math.hypot(x, y) > 0.92), brake: k.has("Space"), dx: dx + turn * 620 * dt, dy });
       return;
     }
     if (this.isFree() && !this.flying) {

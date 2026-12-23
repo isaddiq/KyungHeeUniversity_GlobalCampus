@@ -65,6 +65,7 @@ for engineering, legal or safety decisions.
 - **Walk** (big button in the dock): a third-person character starts at the main gate. `WASD` or arrows walk,
   `Shift` runs, the mouse looks, `V` switches to first person, and jump, punch, kick, flying kick, backflip,
   wave, bow and five dances have their own keys. Building footprints block you and vehicles brake for you.
+  Outdoor stairs, decks and the theatre seats can be climbed; their walls, planters and undersides are solid.
 - **Drive**: press `E` (or *Drive a car*) while walking to get a car and cross the campus quickly. `C` changes the
   car and `E` gets out.
 - **Campus life**: animated passers-by, the M5107 and 5100 buses, cars, a cat, a duck, a rabbit and a goat.
@@ -136,7 +137,7 @@ redrawn or added by hand from street-level photographs.
 
 The campus building models and ground objects are generated once, offline, and the site downloads
 them instead of rebuilding them in every browser. After changing a model generator (`web/js/mesh.js`,
-`khu_buildings.js`, `khu_landmarks.js`, `gate_sculpture.js`, `ground_objects.js`) or its data, run:
+`khu_buildings.js`, `khu_landmarks.js`, `gate_sculpture.js`, `ground_objects.js`, `walk.js`) or its data, run:
 
 ```bash
 pip install playwright && python -m playwright install chromium   # once
@@ -145,7 +146,8 @@ python scripts/bake_models.py --force   # everything
 ```
 
 It runs the site's own generator code in headless Chromium (`tools/bake.js`), checks that the encoded
-geometry decodes back to the same vertices, and writes content-hashed files plus
+geometry decodes back to the same vertices, works out where people can stand on the models and what
+stops them (`web/js/walk.js`), and writes content-hashed files plus
 `web/data/baked/manifest.json`. Open the site with `?procedural=1` to generate the models in the
 browser instead (the original path, kept as a fallback). Details and measurements are in
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md).

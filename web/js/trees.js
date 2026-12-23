@@ -369,8 +369,11 @@ export class TreeLayer {
     if (!this.show || !frame.passes.render) return;       // not pickable: clicks go through to buildings and ground
     if (!this.ready) this._init(frame.context);
     const eye = frame.camera.positionWC;
+    // nearest first: what stands behind a crown is then rejected before its pixels are worked out
+    for (const c of this.cells) c.away = Cesium.Cartesian3.distance(eye, c.sphere.center) - c.sphere.radius;
+    this.cells.sort((a, b) => a.away - b.away);
     for (const c of this.cells) {
-      const d = Cesium.Cartesian3.distance(eye, c.sphere.center) - c.sphere.radius;
+      const d = c.away;
       const lod = d < LOD_DISTANCE[0] * this.detail ? 0 : d < LOD_DISTANCE[1] * this.detail ? 1 : 2;
       for (const r of c.ranges) if (this.showKind[r.kind]) frame.commandList.push(this._command(c, r, lod));
     }

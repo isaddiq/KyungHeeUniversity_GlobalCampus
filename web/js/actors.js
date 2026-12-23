@@ -369,8 +369,8 @@ const FISTS = /punch|kick/;
 
 /** Third-person control: call tick(dt, keys, look) every frame while active. Positions in degrees, heading in radians. */
 export class Player {
-  constructor(viewer, dem, base, { blocked, clamp, obstacle = () => false, onDrive = () => {} }) {
-    Object.assign(this, { viewer, scene: viewer.scene, dem, base, blocked, clamp, lon: 0, lat: 0, h: 0, yaw: 0, pitch: -.16, dist: 5, speed: 0, person: null, active: false, first: false, queue: 0, driving: false, car: null, onDrive,
+  constructor(viewer, dem, base, { blocked, clamp, solid = () => false, obstacle = () => false, onDrive = () => {} }) {
+    Object.assign(this, { viewer, scene: viewer.scene, dem, base, blocked, clamp, stops: (a, b) => blocked(a, b) || solid(a, b), lon: 0, lat: 0, h: 0, yaw: 0, pitch: -.16, dist: 5, speed: 0, person: null, active: false, first: false, queue: 0, driving: false, car: null, onDrive,
       obstacle: (a, b) => blocked(a, b) || obstacle(a, b) });
   }
 
@@ -401,12 +401,13 @@ export class Player {
     if (!this.active) return true;
     if (this.driving) {
       const c = this.car, spots = [[-1.75, .2], [1.75, .2], [0, -3.4], [0, 3.4]].map(([x, y]) => Car.at(c.lon, c.lat, c.h, x, y));
-      [this.lon, this.lat] = spots.find((p) => !this.blocked(...p)) ?? spots[0];
+      [this.lon, this.lat] = spots.find((p) => !this.stops(...p)) ?? spots[0];
       Object.assign(this, { h: c.h, speed: 0, z: footing(this.dem, this.lon, this.lat), driving: false, pitch: -.1 });
       c.v = 0; this.person?.play("idle", { fade: .01 });
     } else {
       const c = this.car ??= new Car(this.viewer, this.dem, { hit: this.obstacle, clamp: this.clamp });
       if (c.distance(this.lon, this.lat) > 6) { c.show = false; if (!c.spawn(this.lon, this.lat, this.yaw)) return false; }
+      c.settled();
       Object.assign(this, { driving: true, speed: 0, turn: wrap(this.yaw - c.h), idle: 1, pitch: -.17 });
     }
     this.onDrive(this.driving);
@@ -420,8 +421,8 @@ export class Player {
     c.drive(dt, { throttle: fwd, steer: side, boost: run, brake });
     this.idle = dx || dy ? 0 : this.idle + dt;
     this.turn = wrap(this.turn + dx * .0028); this.pitch = Math.min(.5, Math.max(-1.2, this.pitch - dy * .0024));
-    if (this.idle > .7) { const k = Math.min(1, dt * (1 + Math.min(4, Math.abs(c.v) / 4))); this.turn -= this.turn * k; this.pitch += (-.17 - this.pitch) * k * .5; }
-    this.lon = c.lon; this.lat = c.lat; this.z = c.z; this.h = c.h; this.yaw = c.h + this.turn;
+    if (this.idle > .7) { const k = 1 - Math.exp(-dt * (1 + Math.min(4, Math.abs(c.v) / 4))); this.turn -= this.turn * k; this.pitch += (-.17 - this.pitch) * k * .5; }
+    this.lon = c.lon; this.lat = c.lat; this.z = c.z; this.h = c.h; this.yaw = c.viewH + this.turn;
     this.sync();
   }
 
@@ -444,7 +445,7 @@ export class Player {
 
   move(de, dn) {
     const step = (lon, lat) => {
-      if (this.blocked(lon, lat) && !this.blocked(this.lon, this.lat)) return false;
+      if (this.stops(lon, lat) && !this.stops(this.lon, this.lat)) return false;
       const z = footing(this.dem, lon, lat), run = Math.hypot((lon - this.lon) / M_LON, (lat - this.lat) / M_LAT);
       if (z - this.z > .5 + run * 1.6) return false;                                          // walls and steep cuts
       [this.lon, this.lat] = this.clamp(lon, lat);

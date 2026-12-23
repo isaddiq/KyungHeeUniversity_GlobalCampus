@@ -7,6 +7,6 @@
   ],
   "tile_px": 512,
   "levels": 5,
-  "version": "675410fa",
+  "version": "a0922644",
   "source": "painted from ground.json, trees.json and the ground grid (scripts/build_ground_texture.py); illustrative materials"
 }

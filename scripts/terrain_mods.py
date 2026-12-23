@@ -52,7 +52,7 @@ STAIR_COURT = [[127.0796850, 37.2459700], [127.0798750, 37.2459700]]
 ENGINEERING_ROAD, ENGINEERING_LEVEL = "way/455725472", 69.4      # level with the main gate (user)
 GATE_LEVEL = 69.4        # gate, paving and boulevard are one level (user; the open FABDEM posts along the road read 68.3-69.8 m)
 PARK_LEVEL = 69.8        # Renaissance Park beside the road: flat, a little above it (user)
-TURF_LEVEL = 67.0        # below the main gate (user; ~2.5-3 m in KHU panorama 4736)
+TURF_LEVEL = 69.65       # the deck with the turf and the courts lies a little above the main road beside it, 69.2-69.4 (user)
 # Engineering annex site in the annex frame: origin = its north-west corner, s southwards along the front, t eastwards
 ANNEX_FRONT = [[127.0800835, 37.2466033], [127.0801115, 37.2459909]]
 ANNEX_FLOOR, CAR_PARK_LEVEL = 69.5, 72.0     # the 공과대학관 entrance lies above the road; the annex stands in that slope, with a
@@ -74,10 +74,10 @@ def _deg(x, y):
 
 # flights and landings: points, level at each point, width of each part, "steel" rail or "stone" cheeks (street views, July 2026)
 FLIGHTS = {
-    "student-union-stair": {"c": [_deg(*p) for p in ((53.2, -87.2), (58.2, -84.6), (61.2, -83.0), (67.2, -79.9))], "z": [73.9, 76.5, 76.5, 79.0],
+    "student-union-stair": {"c": [_deg(*p) for p in ((53.2, -87.2), (58.2, -84.6), (61.2, -83.0), (67.2, -79.9))], "z": [73.9, 76.6, 76.6, 79.75],
                             "w": [9.6, 9.6, 5.2], "rail": "stone"},
     "electronics-stair": {"c": [_deg(*p) for p in ((308.6, -245.6), (301.0, -250.6), (299.4, -251.8), (300.2, -253.4), (305.0, -258.6))],
-                          "z": [66.9, 70.1, 70.1, 70.1, 72.45], "w": [2.0, 2.0, 2.0, 2.0], "rail": "steel"},
+                          "z": [66.8, 69.65, 69.65, 69.65, 71.5], "w": [2.0, 2.0, 2.0, 2.0], "rail": "steel"},
 }
 FORECOURT = {"ring": [_deg(*p) for p in ((-40, -84), (31.5, -84), (31.5, -72.0), (52.2, -72.0), (52.6, -84), (52.6, -100.3), (-40, -100.3), (-40, -84))], "level": 73.9}     # 학생회관
 ROCK_TERRACE = {"a": _deg(-9, -105.4), "b": _deg(37, -105.0), "depth": 4.6, "courses": 7}      # up to the forecourt from the library road
@@ -161,11 +161,11 @@ def build(dtm_raw):
                      "ramp_m": shoulder, "status": "estimated",
                      "source": f"OSM outline and photo evidence of a level {site}; height from the median of the FABDEM interior, at least 12 m from the edge"})
     turf_level = TURF_LEVEL
-    next(m for m in mods if m["id"] == "way/326869014").update(height_m=TURF_LEVEL, source="OSM outline; the field lies below the main gate (user)")
-    # courts and brick plaza lie just above the turf, level with the edge wall (panorama 4680)
+    next(m for m in mods if m["id"] == "way/326869014").update(height_m=TURF_LEVEL, source="OSM outline; the field lies a little above the main road (user)")
+    # courts and brick plaza lie level with the edge wall of the turf (panorama 4680)
     courts4 = next(m for m in mods if m["id"] == "way/455725380")
-    courts4.update(height_m=round(turf_level + 0.5, 2), source="OSM outline; level with the brick plaza in KHU panorama 4680")
-    mods.insert(first_playing, {"type": "grade", "id": "sports-plaza", "height_m": round(turf_level + 0.6, 2), "ramp_m": 3.0,
+    courts4.update(height_m=round(turf_level + 0.05, 2), source="OSM outline; level with the brick plaza in KHU panorama 4680")
+    mods.insert(first_playing, {"type": "grade", "id": "sports-plaza", "height_m": round(turf_level + 0.1, 2), "ramp_m": 3.0,
                  "ring": [[127.078859, 37.2459], [127.079644, 37.245906], [127.079681, 37.246078],
                           [127.078864, 37.246059], [127.078859, 37.2459]], "status": "estimated",
                  "source": "KHU aerial panorama 4680: near-level brick plaza between the artificial turf and the hard courts"})
@@ -200,7 +200,7 @@ def build(dtm_raw):
     courts_m = unary_union([_to_m(_poly(els[oid])) for oid in BASKETBALL_COURTS]).convex_hull.buffer(1.0, join_style=2)
     courts = shapely.transform(courts_m, lambda c: np.column_stack([c[:, 0] / MX + 127.08, c[:, 1] / MY + LAT_C]))
     mods.append({"type": "grade", "id": "turf-basketball-courts", "ring": _rings(courts)[0],
-                 "height_m": round(turf_level + 0.6, 2),
+                 "height_m": round(turf_level + 0.1, 2),
                  "ramp_m": 2.0, "status": "estimated",
                  "source": "KHU overhead photograph shows two parallel courts on the deck west of the turf"})
 
@@ -244,7 +244,7 @@ def build(dtm_raw):
         mods.append(_profile(name, [annex_point(sc, -9.0), annex_point(sc, 33.0)],
                              [(0, ENGINEERING_LEVEL), (4, ENGINEERING_LEVEL), (42, CAR_PARK_LEVEL)], half, 0.9,
                              "Sloped drive between the annex and the Engineering building (user, photographs)", taper=(1, 1)))
-    plaza_edge = turf_level + 0.6
+    plaza_edge = turf_level + 0.1
     mods.append(_profile("turf-engineering-stair", STAIR_COURT, [(0, plaza_edge), (17, ENGINEERING_LEVEL)], 11.0, 3.0,
                          "Stepped court on the Engineering side of the brick plaza (folder 05 overhead photograph)", taper=(0.5, 0.5)))
     from plaza_layout import LENGTH, lonlat

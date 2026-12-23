@@ -141,8 +141,11 @@ def main():
         if o["k"] in ("parking_ramp", "stadium_ramp"):
             x, y = met([o["p"]])[0]
             portals.append(LineString([(x - o["axis"][0] * 1.5, y - o["axis"][1] * 1.5), (x + o["axis"][0] * o["length"], y + o["axis"][1] * o["length"])]).buffer(o["half"] + 1.2, cap_style=2))
-        elif o["k"] in ("stair", "stair_court"):
-            portals += [LineString(met(o["c"])).buffer(o.get("w", 4) / 2 + 0.6)] if o["k"] == "stair" else []
+        elif o["k"] == "stair":
+            portals.append(LineString(met(o["c"])).buffer(o.get("w", 4) / 2 + 0.6))
+        elif o["k"] == "stair_court":
+            x, y = met([o["p"]])[0]
+            portals.append(LineString([(x + o["axis"][0] * q, y + o["axis"][1] * q) for q in (-2.1, o["length"] + 0.6)]).buffer(8.6, cap_style=2))
     keep_out = unary_union([built.buffer(0.35), sport.buffer(0.35), *portals, clip.exterior.buffer(0.6)])
     # places where people cross or enter the road
     ways = [LineString(met(f["geometry"]["coordinates"])) for f in read_json(MODEL_DATA / "roads.geojson")["features"]

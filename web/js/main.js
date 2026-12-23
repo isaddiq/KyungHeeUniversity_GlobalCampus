@@ -95,6 +95,7 @@ async function main() {
     polygons: details.clip.rings.map((r) => new Cesium.ClippingPolygon({ positions: Cesium.Cartesian3.fromDegreesArray(r.slice(0, -1).flat()) })),
     inverse: true,
   });
+  clipOnlyAtTheEdge(globe.clippingPolygons, details.clip.rings);
   globe.showSkirts = false;
   // blue sky and clouds (sky.js), drawn in the place of the star box
   const sky = scene.skyBox = new Sky(viewer, `${DATA}/sky`, CONFIG.campusCenter);
@@ -234,7 +235,8 @@ async function main() {
   // walking: building footprints stop the walker, the opening of the main gate does not
   const player = new Player(viewer, dem, `${DATA}/actors`, {
     blocked: (lon, lat) => !!layers.insideBuilding(lon, lat) || !!layers.actors?.solid(lon, lat), clamp: (lon, lat) => cam.clampToBounds(lon, lat, -3),
-    obstacle: (lon, lat) => !!layers.life?.hit(lon, lat) || !!layers.trees?.trunkAt(lon, lat),        // what stops the car
+    solid: (lon, lat) => !!dem.walk?.solid(lon, lat),                                                    // walls, parapets and planters of the models
+    obstacle: (lon, lat) => !!dem.walk?.solid(lon, lat) || !!layers.life?.hit(lon, lat) || !!layers.trees?.trunkAt(lon, lat),        // what stops the car
     onDrive: (driving) => {
       document.body.classList.toggle("driving", driving);
       $("#driveHud").classList.toggle("hidden", !driving);
@@ -614,6 +616,30 @@ async function main() {
   layers.addActors();
   if (!$("[data-layer=actors]").checked) layers.actors.show = false;
   window.song = new StageSong(layers.actors);
+}
+
+/** Cesium cuts every ground tile that touches the outline's bounding box, pixel by pixel. Tiles that lie wholly inside the
+ *  campus have nothing to cut; leaving them alone looks the same and saves about a fifth of each frame at street level. */
+function clipOnlyAtTheEdge(collection, rings) {
+  const R = Math.PI / 180, margin = 3e-7, known = new WeakMap(), whole = collection.computeIntersectionWithBoundingVolume;      // margin: 2 m
+  const inside = (ring, { west, south, east, north }) => {
+    const w = west - margin, s = south - margin, e = east + margin, n = north + margin;
+    let odd = false;                                                       // is the south-west corner inside?
+    for (let k = 1; k < ring.length; k++) {
+      const ax = ring[k - 1][0] * R, ay = ring[k - 1][1] * R, bx = ring[k][0] * R, by = ring[k][1] * R;
+      if ((ay > s) !== (by > s) && w < ax + (s - ay) / (by - ay) * (bx - ax)) odd = !odd;
+      if (Math.max(ax, bx) < w || Math.min(ax, bx) > e || Math.max(ay, by) < s || Math.min(ay, by) > n) continue;
+      const side = [[w, s], [e, s], [e, n], [w, n]].map(([x, y]) => (bx - ax) * (y - ay) - (by - ay) * (x - ax));
+      if (Math.min(...side) <= 0 && Math.max(...side) >= 0) return false;      // the outline crosses the tile
+    }
+    return odd;
+  };
+  collection.computeIntersectionWithBoundingVolume = function (volume, ellipsoid) {
+    const r = volume.rectangle;
+    if (!r) return whole.call(this, volume, ellipsoid);
+    if (!known.has(r)) known.set(r, rings.some((ring) => inside(ring, r)));
+    return known.get(r) ? Cesium.Intersect.OUTSIDE : whole.call(this, volume, ellipsoid);
+  };
 }
 
 const isTouch = matchMedia("(pointer: coarse)").matches;

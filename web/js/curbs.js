@@ -26,7 +26,8 @@ void main() {
 export function footing(dem, lon, lat) {
   const g = dem.heightEllipsoid(lon, lat), t = dem.curbs?.top(lon, lat);
   const s = dem.stands?.(lon, lat);                                // the stadium steps (ground_objects.js)
-  return Math.max(g, t ?? g, s ?? g);
+  const w = dem.walk?.top(lon, lat);                               // stairs, landings and decks of the models (walk.js)
+  return Math.max(g, t ?? g, s ?? g, w ?? g);
 }
 
 export class CurbLayer {

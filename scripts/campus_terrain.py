@@ -49,13 +49,13 @@ MAIN_ROAD, PEACE_HALL = "way/764171420", "way/585696506"
 # Levels read from the eye-level KHU panoramas (horizon line; the 22.5 m gate gives the scale) and tied to the open
 # turf, where FABDEM and Copernicus agree (69.8 m). FABDEM misses this relief: street trees cover the road.
 #   pano 5147: the gate stands ~6 m above the road ~110 m further south; pano 5148: ~10 m, ~225 m south (+-2 m)
-#   pano 4736: the gate stands ~3 m above the turf (user: "the football ground is below the main gate level")
+#   the turf, tennis and basketball deck lies a little above the main road beside it (user), as in both height models
 #   pano 5139 + photos: the road beside the Peace Hall (선승관) runs level over the hilltop
 CONTROL = [
     (127.07845, 37.24733, 69.4), (127.07800, 37.24733, 69.4), (127.07890, 37.24733, 69.4), (127.07850, 37.24705, 69.4),
     (127.07805, 37.24690, 69.8), (127.07832, 37.24650, 69.8),
     (127.07852, 37.24630, 69.2), (127.07857, 37.24540, 69.1), (127.07867, 37.24478, 69.0),
-    (127.07930, 37.24680, 67.0), (127.07930, 37.24615, 67.0), (127.08070, 37.24285, 86.2), (127.08040, 37.24250, 86.0),
+    (127.07930, 37.24680, 69.65), (127.07930, 37.24615, 69.75), (127.08070, 37.24285, 86.2), (127.08040, 37.24250, 86.0),
     # stadium: the path round it on the Foreign Languages and dormitory sides is ~2 m above the field, the road climbs along the south (street views, photographs)
     (127.07850, 37.24462, 66.8), (127.07807, 37.24472, 64.9), (127.07786, 37.24475, 64.7), (127.07745, 37.24470, 64.4), (127.07711, 37.24450, 64.2),
     (127.07702, 37.24402, 64.2), (127.07708, 37.24342, 64.8), (127.07723, 37.24299, 68.0), (127.07752, 37.24283, 70.0),
@@ -68,7 +68,7 @@ CONTROL = [
     # International Business building opposite the Peace Hall: car park and forecourt just below the road (user, photographs)
     (127.08088, 37.24193, 80.0), (127.08077, 37.24216, 80.9), (127.08095, 37.24180, 79.6), (127.08115, 37.24179, 80.2), (127.08141, 37.24178, 81.0),
     (127.08169, 37.24178, 81.2), (127.08168, 37.24204, 81.9), (127.08168, 37.24234, 82.8), (127.08135, 37.24235, 82.4), (127.08111, 37.24235, 82.2), (127.08089, 37.24235, 81.9),
-    # Engineering: the road in front of it is level with the main gate (user); 14 low steps above the turf plaza (photograph)
+    # Engineering: the road in front of it is level with the main gate (user)
     (127.07990, 37.24700, 69.4), (127.07995, 37.24630, 69.4), (127.07998, 37.24560, 69.4), (127.08020, 37.24630, 70.4), (127.08085, 37.24640, 72.0),
     # service roads round the back of it: gentle climbs from the front road (estimated)
     (127.07995, 37.24741, 73.0), (127.08001, 37.24783, 76.6), (127.08044, 37.24712, 71.8), (127.08077, 37.24710, 73.2), (127.08095, 37.24690, 73.6),

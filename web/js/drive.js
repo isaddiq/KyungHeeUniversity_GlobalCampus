@@ -8,14 +8,17 @@ const Cesium = window.Cesium;
 const { Cartesian3, Matrix4 } = Cesium;
 const M_LAT = 1 / 110950, M_LON = 1 / 88620;
 const TOP = 22, BOOST = 34, REVERSE = 7, AXLE = 1.37, TRACK = .78, STRIDE = 12;      // metres and seconds
+const LOCK = .68, GRIP = 9.5, SLIDE = 17;         // front wheels at full lock (radians); sideways grip in a bend, and with the handbrake (m/s2)
+const STEP = 1 / 40;                               // the physics never takes a longer step than this, however slow the pictures come
 const PAINTS = [0x8f1d2c, 0xf2f3f2, 0x1d4f8c, 0x17191c, 0xd9a62b, 0x9aa1a7];
 const PROBES = [[-.86, 2.25], [0, 2.35], [.86, 2.25], [-.9, .8], [.9, .8], [-.9, -.8], [.9, -.8], [-.86, -2.2], [0, -2.3], [.86, -2.2]];
+const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** Positions in degrees, heading in radians clockwise from north. `hit(lon, lat)` tells whether something solid stands there. */
 export class Car {
   constructor(viewer, dem, { hit, clamp }) {
-    Object.assign(this, { viewer, scene: viewer.scene, dem, hit, clamp, show: false, style: 0, lon: 0, lat: 0, h: 0, v: 0, steer: 0, z: 0, vz: 0, pitch: 0, roll: 0, turned: 0, M: new Matrix4(), sun: new Cartesian3(0, 0, 1) });
+    Object.assign(this, { viewer, scene: viewer.scene, dem, hit, clamp, show: false, style: 0, lon: 0, lat: 0, h: 0, v: 0, steer: 0, swing: 0, z: 0, vz: 0, pitch: 0, roll: 0, turned: 0, M: new Matrix4(), sun: new Cartesian3(0, 0, 1) });
     this.sphere = new Cesium.BoundingSphere(new Cartesian3(), 4);
     this.data = new Float32Array(STRIDE);
     this.scene.primitives.add(this);
@@ -40,7 +43,8 @@ export class Car {
     for (const [x, y] of [[0, 4.2], [2.6, 1], [-2.6, 1], [0, 7.5], [4, 4], [-4, 4], [0, -5]]) for (const turn of [0, Math.PI / 2]) {
       const p = Car.at(lon, lat, h, x, y), s = this.stance(...p, h + turn);
       if (this.blocked(...p, h + turn) || Math.abs(s.pitch) > .3 || Math.abs(s.roll) > .25 || Math.abs(s.z - footing(this.dem, lon, lat)) > 1.5) continue;
-      Object.assign(this, { lon: p[0], lat: p[1], h: h + turn, v: 0, steer: 0, vz: 0, show: true, ...s });
+      Object.assign(this, { lon: p[0], lat: p[1], h: h + turn, v: 0, steer: 0, swing: 0, vz: 0, show: true, ...s });
+      this.settled();
       this.sync();
       return true;
     }
@@ -54,7 +58,18 @@ export class Car {
 
   get kmh() { return Math.round(Math.abs(this.v) * 3.6); }
 
-  drive(dt, { throttle = 0, steer = 0, boost = false, brake = false }) {
+  /** The camera's own heading and height: they trail the car a little, so bumps and quick steering do not shake the picture. */
+  settled() { this.viewH = this.h; this.viewZ = this.z; }
+
+  drive(dt, keys) {
+    const n = Math.max(1, Math.ceil(dt / STEP - .01));
+    for (let k = 0; k < n; k++) this.step(dt / n, keys);
+    this.viewH += wrap(this.h - this.viewH) * ease(7, dt);
+    this.viewZ += (this.z - this.viewZ) * ease(9, dt);
+    this.sync();
+  }
+
+  step(dt, { throttle = 0, steer = 0, boost = false, brake = false }) {
     let v = this.v;
     const top = boost ? BOOST : TOP;
     if (brake) v -= Math.sign(v) * Math.min(Math.abs(v), 13 * dt);
@@ -62,8 +77,10 @@ export class Car {
     else if (throttle < 0) v += (v > 0 ? 14 : 4.5 * Math.max(0, 1 + v / REVERSE)) * throttle * dt;
     if (!throttle) v -= Math.sign(v) * Math.min(Math.abs(v), (1.1 + .012 * v * v) * dt);
     if (v > top) v = Math.max(top, v - 5 * dt);
-    this.steer += (steer - this.steer) * Math.min(1, dt * (steer ? 5 : 8));
-    const angle = this.angle = this.steer * Math.min(.60, Math.atan((brake ? 14 : 8.5) * 2 * AXLE / Math.max(1, v * v)));
+    // the wheel is turned and let go like a sprung one: no jerk at either end
+    const w = steer ? 10 : 12;
+    this.swing += ((steer - this.steer) * w * w - 2 * w * this.swing) * dt; this.steer += this.swing * dt;
+    const angle = this.angle = this.steer * Math.min(LOCK, Math.atan((brake ? SLIDE : GRIP) * 2 * AXLE / Math.max(1, v * v)));
     const h = this.h + v * Math.tan(angle) / (2 * AXLE) * dt;
     let [lon, lat] = this.clamp(...Car.at(this.lon, this.lat, h, 0, v * dt));
     const s = this.stance(lon, lat, h), step = Math.abs(v * dt);
@@ -84,13 +101,11 @@ export class Car {
   settle(s, dt) {
     const fall = this.z + (this.vz - 11 * dt) * dt;
     if (fall > s.z + .02) { this.vz -= 11 * dt; this.z = fall; } else {
-      this.vz = Math.max(-9, Math.min(5, (s.z - (this.level ?? s.z)) / Math.max(dt, .004)));
-      this.z += (s.z - this.z) * Math.min(1, dt * 22);
+      this.vz = Math.max(-9, Math.min(5, this.v * Math.tan(this.pitch)));      // from the slope, so that a kerb does not throw it up
+      this.z += (s.z - this.z) * ease(16, dt);
     }
-    this.level = s.z;
-    const k = Math.min(1, dt * 11);
+    const k = ease(9, dt);
     this.pitch += (s.pitch - this.pitch) * k; this.roll += (s.roll + .0011 * this.v * Math.abs(this.v) * (this.angle ?? 0) - this.roll) * k;
-    this.sync();
   }
 
   sync() {
@@ -133,17 +148,18 @@ export class Car {
 
   /** Camera behind the car, or on the bonnet. `yaw`, `pitch` = where the driver looks, relative to the car. */
   camera(yaw, pitch, dist, inside, blocked) {
-    const h = this.h + yaw;
     if (inside) {
+      const h = this.h + yaw;
       const [lon, lat] = Car.at(this.lon, this.lat, this.h, 0, 1.32);
       this.viewer.camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, this.z + 1.34 + 1.32 * Math.sin(this.pitch)), orientation: { heading: h, pitch: pitch + .10 + this.pitch * Math.cos(yaw), roll: this.roll * Math.cos(yaw) } });
       return;
     }
-    const cp = Math.cos(pitch), up = 1.55;
+    const h = this.viewH + yaw, cp = Math.cos(pitch), up = 1.55, now = performance.now(), dt = Math.min(.1, (now - (this.seen ?? now)) / 1000);
+    this.seen = now;
     let d = dist;
     for (let k = 1; k <= 8; k++) if (blocked(...Car.at(this.lon, this.lat, h, 0, -cp * dist * k / 8))) { d = Math.max(2.6, dist * (k - 1) / 8); break; }
-    this.boom = Math.min(d, (this.boom ?? d) + .15);
-    const [lon, lat] = Car.at(this.lon, this.lat, h, 0, -cp * this.boom), z = Math.max(this.z + up - Math.sin(pitch) * this.boom, footing(this.dem, lon, lat) + .5);
+    this.boom ??= d; this.boom += (d - this.boom) * ease(d < this.boom ? 14 : 2.5, dt);
+    const [lon, lat] = Car.at(this.lon, this.lat, h, 0, -cp * this.boom), z = Math.max(this.viewZ + up - Math.sin(pitch) * this.boom, footing(this.dem, lon, lat) + .5);
     this.viewer.camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, z), orientation: { heading: h, pitch, roll: 0 } });
   }
 }
