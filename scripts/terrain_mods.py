@@ -24,7 +24,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 import stadium
-from campus_terrain import RIM_LEVEL
+from campus_terrain import ANNEX_FLOOR, CAR_PARK_LEVEL, ENGINEERING_LEVEL, RIM_LEVEL
 from common import MODEL_DATA, RAW, ROOT, WEB_DATA, read_json, read_osm, write_json
 
 LAT_C = 37.2424
@@ -49,13 +49,15 @@ PLAYING_SURFACES = {
 
 # white stepped court between the brick plaza and the Engineering road (overhead photograph, folder 05; winter aerial imagery)
 STAIR_COURT = [[127.0796850, 37.2459700], [127.0798750, 37.2459700]]
-ENGINEERING_ROAD, ENGINEERING_LEVEL = "way/455725472", 69.4      # level with the main gate (user)
+ENGINEERING_ROAD = "way/455725472"
+# the stand and grass banks between the turf and that road: foot and head of the slope (way/1385685749 lies between them)
+ENGINEERING_BANK, BANK_HALF, BANK_FOOT = [[127.0796600, 37.2465053], [127.0798575, 37.2465107]], 47.0, 3.4
 GATE_LEVEL = 69.4        # gate, paving and boulevard are one level (user; the open FABDEM posts along the road read 68.3-69.8 m)
 PARK_LEVEL = 69.8        # Renaissance Park beside the road: flat, a little above it (user)
 TURF_LEVEL = 69.65       # the deck with the turf and the courts lies a little above the main road beside it, 69.2-69.4 (user)
 # Engineering annex site in the annex frame: origin = its north-west corner, s southwards along the front, t eastwards
 ANNEX_FRONT = [[127.0800835, 37.2466033], [127.0801115, 37.2459909]]
-ANNEX_FLOOR, CAR_PARK_LEVEL = 69.5, 72.0     # the 공과대학관 entrance lies above the road; the annex stands in that slope, with a
+# the 공과대학관 entrance (CAR_PARK_LEVEL) lies above the road; the annex stands in that slope, with a
 # sloped drive at either end (user and a street view of July 2026; the 2.6 m rise is estimated from it)
 # ground just inside the gate: paving either side of the road, down to the head of the slope
 GATE_GROUND = [[127.07800, 37.24752], [127.07892, 37.24752], [127.07892, 37.24703], [127.07820, 37.24700], [127.07800, 37.24712], [127.07800, 37.24752]]
@@ -231,8 +233,12 @@ def build(dtm_raw):
     lane = road(ENGINEERING_ROAD)
     s = _stations(lane)
     mods.append(_profile("engineering-road", lane, [(0, GATE_LEVEL - 0.1), (s[1], GATE_LEVEL - 0.1), (s[2], ENGINEERING_LEVEL),
-                         (s[6], ENGINEERING_LEVEL), (s[7], GATE_LEVEL - 0.2)], 5.6, 4.5,
-                         "Level with the main gate in front of the Engineering annex (user)", taper=(6, 6)))
+                         (s[6], ENGINEERING_LEVEL), (s[7] - 12, GATE_LEVEL - 0.2), (s[7], GATE_LEVEL - 0.2)], 5.6, 4.5,
+                         "Climbs beside the turf, level above it in front of the Engineering annex (user), down again beside the tennis courts", taper=(6, 6)))
+    bank = _to_m(LineString(ENGINEERING_BANK)).length
+    mods.append(_profile("engineering-bank", ENGINEERING_BANK, [(0, turf_level), (BANK_FOOT, turf_level + 0.05), (bank - 1.7, ENGINEERING_LEVEL),
+                         (bank, ENGINEERING_LEVEL)], BANK_HALF, 4.0,
+                         "Stand and grass banks climbing from the turf to the Engineering road (aerial photograph, folder 05)", taper=(0.5, 0.5)))
     # drives climb evenly past both ends of the annex to the car park in front of the main entrance (photographs, user)
     length = annex_length()
     for name, s0, s1, t0, t1, z in (("annex-site", -1.0, length + 1.0, -9.0, 26.5, ANNEX_FLOOR),
@@ -245,7 +251,8 @@ def build(dtm_raw):
                              [(0, ENGINEERING_LEVEL), (4, ENGINEERING_LEVEL), (42, CAR_PARK_LEVEL)], half, 0.9,
                              "Sloped drive between the annex and the Engineering building (user, photographs)", taper=(1, 1)))
     plaza_edge = turf_level + 0.1
-    mods.append(_profile("turf-engineering-stair", STAIR_COURT, [(0, plaza_edge), (17, ENGINEERING_LEVEL)], 11.0, 3.0,
+    court = [STAIR_COURT[0], [round(STAIR_COURT[1][0] + 3.5 / MX, 7), STAIR_COURT[1][1]]]      # level from the top step to the footpath
+    mods.append(_profile("turf-engineering-stair", court, [(0, plaza_edge), (_to_m(LineString(STAIR_COURT)).length, ENGINEERING_LEVEL), (20, ENGINEERING_LEVEL)], 11.0, 3.0,
                          "Stepped court on the Engineering side of the brick plaza (folder 05 overhead photograph)", taper=(0.5, 0.5)))
     from plaza_layout import LENGTH, lonlat
     mods.append(_profile("philosophers-square", [lonlat(3, 0), lonlat(LENGTH + 4, 0)],
@@ -281,8 +288,8 @@ def build(dtm_raw):
     rim = read_json(ROOT / "scripts" / "street_fixes.json")["ways"]["way/9000000001"]["xy"]
     mods.append(_profile("theatre-rim-road", [_deg(*p) for p in rim], [(0, 74.7), (9, 75.9), (61, 85.2), (80, RIM_LEVEL), (200, RIM_LEVEL)], 3.3, 4.0,
                          "Steep road up to the rim of the theatre, level behind the seats (street views of 2020 and 2024)", taper=(3, 1)))
-    # the shoulders of the roads beside two tennis areas must not lift their corners
-    mods += [{**mod, "ramp_m": 0.8} for mod in mods if mod["id"] in ("way/455725380", "way/829334052")]
+    # the shoulders of the roads and banks beside the turf and two tennis areas must not lift their edges
+    mods += [{**mod, "ramp_m": 0.8} for mod in mods if mod["id"] in ("way/326869014", "way/455725380", "way/829334052")]
     from street_objects import ramp_mods
     mods += ramp_mods()
     return mods

@@ -46,6 +46,9 @@ CAVEA_RISE, STAGE_ABOVE_POND = 0.33, 1.4          # seat pitch and stage level e
 DRIVE = {"service", "tertiary", "secondary", "primary", "residential", "unclassified", "trunk"}
 WIDTH = {"service": 6.5, "tertiary": 8.0, "secondary": 14.0, "primary": 20.0, "trunk": 24.0}
 MAIN_ROAD, PEACE_HALL = "way/764171420", "way/585696506"
+# Engineering side: the road in front of the annex lies above the turf, up the stand of 14 steps (user; aerial photograph in
+# folder 05, 0.15 m a step estimated); the annex floor is level with the road, the 공과대학관 and its car park stand higher still
+ENGINEERING_LEVEL, ANNEX_FLOOR, CAR_PARK_LEVEL = 71.75, 71.85, 74.35
 # Levels read from the eye-level KHU panoramas (horizon line; the 22.5 m gate gives the scale) and tied to the open
 # turf, where FABDEM and Copernicus agree (69.8 m). FABDEM misses this relief: street trees cover the road.
 #   pano 5147: the gate stands ~6 m above the road ~110 m further south; pano 5148: ~10 m, ~225 m south (+-2 m)
@@ -68,11 +71,12 @@ CONTROL = [
     # International Business building opposite the Peace Hall: car park and forecourt just below the road (user, photographs)
     (127.08088, 37.24193, 80.0), (127.08077, 37.24216, 80.9), (127.08095, 37.24180, 79.6), (127.08115, 37.24179, 80.2), (127.08141, 37.24178, 81.0),
     (127.08169, 37.24178, 81.2), (127.08168, 37.24204, 81.9), (127.08168, 37.24234, 82.8), (127.08135, 37.24235, 82.4), (127.08111, 37.24235, 82.2), (127.08089, 37.24235, 81.9),
-    # Engineering: the road in front of it is level with the main gate (user)
-    (127.07990, 37.24700, 69.4), (127.07995, 37.24630, 69.4), (127.07998, 37.24560, 69.4), (127.08020, 37.24630, 70.4), (127.08085, 37.24640, 72.0),
+    # Engineering: the road in front of the annex, the slope behind it and the building
+    (127.07990, 37.24700, ENGINEERING_LEVEL), (127.07995, 37.24630, ENGINEERING_LEVEL), (127.07998, 37.24560, ENGINEERING_LEVEL),
+    (127.08020, 37.24630, 72.75), (127.08085, 37.24640, CAR_PARK_LEVEL),
     # service roads round the back of it: gentle climbs from the front road (estimated)
-    (127.07995, 37.24741, 73.0), (127.08001, 37.24783, 76.6), (127.08044, 37.24712, 71.8), (127.08077, 37.24710, 73.2), (127.08095, 37.24690, 73.6),
-    (127.08105, 37.24602, 73.6), (127.08092, 37.24569, 73.0), (127.08060, 37.24566, 72.0), (127.08036, 37.24556, 71.0),
+    (127.07995, 37.24741, 74.2), (127.08001, 37.24783, 76.6), (127.08044, 37.24712, 74.1), (127.08077, 37.24710, 75.5), (127.08095, 37.24690, 75.9),
+    (127.08105, 37.24602, 75.9), (127.08092, 37.24569, 75.3), (127.08060, 37.24566, 74.3), (127.08036, 37.24556, 73.3),
 ] + [(LON_C + x / MX, LAT_C + y / MY, z) for x, y, z in (
     # car lane north of 생명과학대학, level with the hilltop road (street view, July 2026)
     (75, 80, 86.4), (100, 80, 86.5), (130, 80, 86.8), (155, 80, 87.2),
@@ -81,8 +85,8 @@ CONTROL = [
     (267, -420, 78.6), (255, -430, 81.4), (246, -438, 83.6), (237.5, -447, 85.8), (232, -466, 87.0), (238, -489, 87.0), (254, -508.5, 87.0),
     (280, -518, 87.0), (309, -513.5, 87.0), (328, -500, 87.0),
 )]
-# floor levels fixed by the level road in front of them (m)
-PAD_LEVEL = {"way/455725718": 72.0, "planned/engineering-annex": 69.5,
+# floor levels fixed by the level ground in front of them (m)
+PAD_LEVEL = {"way/455725718": CAR_PARK_LEVEL, "planned/engineering-annex": ANNEX_FLOOR,
              "way/764320683": 63.4,       # Emart24 building: its lowest floor opens on the Woojeongwon side (street view)
              "way/474085534": 72.0, "way/474085535": 73.9, "way/474085539": 82.1,                       # 중앙도서관 and 학생회관 beside the park (user, photographs)
              "way/455726113": 78.0, "way/474521121": 86.2, "way/474521122": 88.0}         # 체육대학관 and 생명과학대학: level with their forecourts (photographs)

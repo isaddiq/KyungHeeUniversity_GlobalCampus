@@ -179,11 +179,11 @@ def main():
     park = at(127.07825, 37.24670)
     main = at(127.07853, 37.24610)
     deck = [turf - main, at(127.079254, 37.245743) - main, at(127.078848, 37.246195) - main]
-    good = (0.1 < min(deck) and max(deck) < 1.0 and hall - gate > 10 and np.ptp(lane) < 0.4 and np.ptp(forecourt) < 0.4 and abs(np.mean(lane) - gate) < 0.4
+    good = (0.1 < min(deck) and max(deck) < 1.0 and hall - gate > 10 and np.ptp(lane) < 0.4 and np.ptp(forecourt) < 0.4 and 1.5 < np.mean(lane) - turf < 3
             and max(abs(d - gate) for d in drive) < 0.6 and min(drive) - dorm > 3 and 0 < park - drive[0] < 1.2)
     check("Levels known on site", "pass" if good else "fail",
           f"Artificial turf, tennis and basketball courts {min(deck):.1f}-{max(deck):.1f} m above the main road beside them, Peace Hall {hall - gate:.1f} m above it; road between the Engineering annex and the turf "
-          f"level within {np.ptp(lane):.2f} m, and {abs(np.mean(lane) - gate):.2f} m from the gate level; ground inside the gate within {np.ptp(forecourt):.2f} m. The road to the Foreign Languages building "
+          f"level within {np.ptp(lane):.2f} m, and {np.mean(lane) - turf:.1f} m above the turf (stand of 14 steps); ground inside the gate within {np.ptp(forecourt):.2f} m. The road to the Foreign Languages building "
           f"stays within {max(abs(d - gate) for d in drive):.2f} m of the gate, Woojeongwon lies {min(drive) - dorm:.1f} m below it, Renaissance Park {park - drive[0]:.1f} m above it.")
     check("Campus building heights", "warn" if st.get("estimated") else "pass",
           f"In campus: {st.get('documented', 0)} documented, {st.get('derived', 0)} derived from floor count, {st.get('estimated', 0)} estimated. "

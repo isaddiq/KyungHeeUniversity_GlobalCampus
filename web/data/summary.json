@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-12-23T15:42:47+00:00",
+  "generated_utc": "2026-12-25T08:00:26+00:00",
   "osm_timestamp": "2026-11-21T10:16:19Z",
   "campus_bbox": {
     "south": 37.2366366,
@@ -189,7 +189,7 @@
     {
       "name": "Main Gate boulevard crossfall",
       "status": "pass",
-      "detail": "The modeled carriageway varies by at most 0.11 m across 8.8 m, with 0.37 m of centreline relief in the sampled corridor. Profile estimated from FABDEM and panoramas 5147–5148."
+      "detail": "The modeled carriageway varies by at most 0.10 m across 8.8 m, with 0.37 m of centreline relief in the sampled corridor. Profile estimated from FABDEM and panoramas 5147–5148."
     },
     {
       "name": "DTM vs mapped peak elevations (OSM ele)",
@@ -251,7 +251,7 @@
     {
       "name": "Levels known on site",
       "status": "pass",
-      "detail": "Artificial turf, tennis and basketball courts 0.5-0.6 m above the main road beside them, Peace Hall 17.3 m above it; road between the Engineering annex and the turf level within 0.00 m, and 0.05 m from the gate level; ground inside the gate within 0.23 m. The road to the Foreign Languages building stays within 0.35 m of the gate, Woojeongwon lies 7.0 m below it, Renaissance Park 0.6 m above it."
+      "detail": "Artificial turf, tennis and basketball courts 0.5-0.6 m above the main road beside them, Peace Hall 17.3 m above it; road between the Engineering annex and the turf level within 0.00 m, and 2.1 m above the turf (stand of 14 steps); ground inside the gate within 0.23 m. The road to the Foreign Languages building stays within 0.35 m of the gate, Woojeongwon lies 7.0 m below it, Renaissance Park 0.6 m above it."
     },
     {
       "name": "Campus building heights",
