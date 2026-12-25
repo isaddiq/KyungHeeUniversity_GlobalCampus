@@ -1,8 +1,9 @@
 """Blender step of build_actors.py: web-sized copies of Microsoft Rocketbox models (MIT licence).
 
-blender -b --factory-startup -P tools/rocketbox.py -- <model folder> <out.glb> person|animal
+blender -b --factory-startup -P tools/rocketbox.py -- <model folder> <out.glb> person|player|animal [<head folder>]
 Model folder = Export/*.fbx and Textures/*.png of https://github.com/microsoft/Microsoft-Rocketbox (data/raw/rocketbox).
 person: bones renamed to the names build_actors.py knows, face bones merged into the head.
+player: a person with the head of another model and the jacket of tools/player_mesh.py and tools/player_jacket.py.
 animal: reduced to one bone per moving part (leg_fl, leg_fr, leg_bl, leg_br, head, tail, body) whose axes match the model.
 """
 import glob
@@ -12,7 +13,9 @@ import sys
 import bpy
 from mathutils import Matrix, Vector
 
-src, dst, kind = sys.argv[sys.argv.index("--") + 1:][:3]
+src, dst, kind, *head = sys.argv[sys.argv.index("--") + 1:][:4]
+player = kind == "player"
+kind = "person" if player else kind
 src, dst = os.path.abspath(src), os.path.abspath(dst)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 fbx = next(f for f in glob.glob(src + "/Export/*.fbx") if "facial" not in f)
@@ -41,6 +44,10 @@ mesh.parent = None
 mesh.matrix_world = mw
 only(arm, mesh)
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+if player:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import player_mesh
+    player_mesh.edit(mesh, os.path.abspath(head[0]))
 mesh.parent = arm
 mesh.matrix_parent_inverse = Matrix()
 
@@ -143,21 +150,21 @@ def load(key, size, data=False):
 
 
 for m in mesh.data.materials:
-    part = m.name.split("_")[-1]
+    part = m.name.split("_")[-1].split(".")[0]
     m.use_nodes = True
     nt = m.node_tree
     nt.nodes.clear()
     out, p = nt.nodes.new("ShaderNodeOutputMaterial"), nt.nodes.new("ShaderNodeBsdfPrincipled")
     nt.links.new(p.outputs[0], out.inputs[0])
-    p.inputs["Roughness"].default_value = {"head": 0.62, "opacity": 0.7}.get(part, 0.85)
-    p.inputs["Specular IOR Level"].default_value = 0.35
+    p.inputs["Roughness"].default_value = {"head": 0.62 if not player else 0.75, "opacity": 0.7 if not player else 1.0}.get(part, 0.85)
+    p.inputs["Specular IOR Level"].default_value = 0.35 if not player else {"head": 0.18, "opacity": 0.0}.get(part, 0.2)
     c = nt.nodes.new("ShaderNodeTexImage")
-    c.image = load(f"{part}_color.png" if kind == "person" else "_color.png", 1024 if kind == "person" else 512 if not duck else 256)
+    c.image = load(f"{part}_color.png" if kind == "person" else "_color.png", 2048 if player else 1024 if kind == "person" else 512 if not duck else 256)
     nt.links.new(c.outputs[0], p.inputs["Base Color"])
     if part == "opacity":
         nt.links.new(c.outputs[1], p.inputs["Alpha"])
         m.surface_render_method = "DITHERED"
-    nm = load(f"{part}_normal.png", 1024, True) if kind == "person" else None
+    nm = load(f"{part}_normal.png", 2048 if player and part == "head" else 1024, True) if kind == "person" else None
     if nm:
         t, q = nt.nodes.new("ShaderNodeTexImage"), nt.nodes.new("ShaderNodeNormalMap")
         t.image = nm

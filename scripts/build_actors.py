@@ -43,6 +43,8 @@ CLIPS = {
     "dance4": ("93_03", 0.45, 3.3, "loop"), "dance5": ("85_14", 3.0, 13.0, "loop"),
 }
 
+HEAD_UP = {"idle": .22, "walk": .6, "run": .35}                            # share of the recorded head movement that is kept
+
 
 # ---------------------------------------------------------------- quaternions [x, y, z, w]
 def mul(a, b):
@@ -190,6 +192,12 @@ def clip(name, spec):
             p[k], c[k] = p[n + k] * (1 - u) + p[k] * u, c[n + k] * (1 - u) + c[k] * u
         q, p, c = q[:n], p[:n], c[:n]
         q /= np.linalg.norm(q, axis=-1, keepdims=True)
+    if name in HEAD_UP:                                                             # the actor looked at the floor and aside: head up, eyes ahead
+        k = HEAD_UP[name]
+        for b in (4, 5):
+            s = np.where(q[:, b, 3:] < 0, -1, 1)
+            q[:, b] = q[:, b] * s * k + np.array([0, 0, 0, 1.0]) * (1 - k)
+        q /= np.linalg.norm(q, axis=-1, keepdims=True)
     return continuous(q), p, np.maximum(c, 0), speed
 
 
@@ -301,7 +309,7 @@ def main():
     tpose = P[0, [names.index(b) for b in BONES]]
     rigs = {}
     for who, bones in PEOPLE.items():
-        j = slim_glb(RAW / "actors" / f"{who}.glb", OUT / f"{who.lower()}.glb")
+        j = slim_glb(RAW / "actors" / f"{who}.glb", OUT / f"{who.lower()}.glb", 2048 if who == "student" else 1024)      # the print on the back is read from close by
         rigs[who.lower()] = rig(j, bones, tpose)
         print(who, f"{(OUT / f'{who.lower()}.glb').stat().st_size / 1e6:.2f} MB, leg {rigs[who.lower()]['leg']} m")
     for a in ("cat", "duck", "rabbit", "goat"):

@@ -166,7 +166,7 @@ browser instead (the original path, kept as a fallback). Details and measurement
 | Validation, provenance, accuracy report                                                                         | `validate.py`             | `web/data/summary.json`, `web/data/accuracy_report.json`, `docs/ACCURACY.md` |
 
 The characters and the sky are made separately, because they need Blender and extra downloads:
-`fetch_rocketbox.py`, `tools/rocketbox.py`, `tools/crowd_people.py`, `tools/slim_characters.py`,
+`fetch_rocketbox.py`, `tools/player_mesh.py` and `tools/player_jacket.py` (the walker and the varsity jacket), `tools/rocketbox.py`, `tools/crowd_people.py`, `tools/slim_characters.py`,
 `tools/make_animals.py`, then `build_actors.py` (with the routine in `dance_routine.py`), `build_crowd.py`,
 `build_speaker.py` and `build_sky.py`.
 

@@ -64,7 +64,7 @@ export class Car {
   drive(dt, keys) {
     const n = Math.max(1, Math.ceil(dt / STEP - .01));
     for (let k = 0; k < n; k++) this.step(dt / n, keys);
-    this.viewH += wrap(this.h - this.viewH) * ease(7, dt);
+    this.viewH += wrap(this.h - this.viewH) * ease(4.5, dt);                                  // the car turns first, then the view
     this.viewZ += (this.z - this.viewZ) * ease(9, dt);
     this.sync();
   }
@@ -81,8 +81,10 @@ export class Car {
     const w = steer ? 10 : 12;
     this.swing += ((steer - this.steer) * w * w - 2 * w * this.swing) * dt; this.steer += this.swing * dt;
     const angle = this.angle = this.steer * Math.min(LOCK, Math.atan((brake ? SLIDE : GRIP) * 2 * AXLE / Math.max(1, v * v)));
-    const h = this.h + v * Math.tan(angle) / (2 * AXLE) * dt;
-    let [lon, lat] = this.clamp(...Car.at(this.lon, this.lat, h, 0, v * dt));
+    // the back wheels only roll forward and the front ones lead them round the bend: the middle of the car swings with the nose
+    const bend = v * Math.tan(angle) / (2 * AXLE) * dt, h = this.h + bend;
+    const rear = Car.at(...Car.at(this.lon, this.lat, this.h, 0, -AXLE), this.h + bend / 2, 0, v * dt);
+    let [lon, lat] = this.clamp(...Car.at(...rear, h, 0, AXLE));
     const s = this.stance(lon, lat, h), step = Math.abs(v * dt);
     if (Math.abs(v) > .01) {
       const wall = s.pitch * Math.sign(v) > .52 || s.z - this.z > .35 + step;                 // a retaining wall or steps ahead
@@ -104,8 +106,8 @@ export class Car {
       this.vz = Math.max(-9, Math.min(5, this.v * Math.tan(this.pitch)));      // from the slope, so that a kerb does not throw it up
       this.z += (s.z - this.z) * ease(16, dt);
     }
-    const k = ease(9, dt);
-    this.pitch += (s.pitch - this.pitch) * k; this.roll += (s.roll + .0011 * this.v * Math.abs(this.v) * (this.angle ?? 0) - this.roll) * k;
+    const k = ease(9, dt);                                      // in a bend the body leans to the outside
+    this.pitch += (s.pitch - this.pitch) * k; this.roll += (s.roll - .0016 * this.v * Math.abs(this.v) * (this.angle ?? 0) - this.roll) * k;
   }
 
   sync() {

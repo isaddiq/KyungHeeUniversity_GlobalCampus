@@ -131,13 +131,13 @@ uniform vec3 u_sun; uniform vec4 u_a; uniform vec4 u_b; uniform vec4 u_c; unifor
 in vec3 v_p; in vec3 v_n; in vec3 v_eye; in vec4 v_part; flat in vec3 v_paint; flat in vec2 v_seed; in vec3 v_w;
 ${AROUND}float box(vec2 p, vec2 c, vec2 h) { vec2 q = abs(p - c) - h; return max(q.x, q.y); }
 void main() {
-  if (v_part.x == 2.0) { vec2 q = vec2(v_p.x / (u_a.z + .32), (v_p.y - (u_a.x + u_a.y) * .5) / ((u_a.y - u_a.x) * .5 + .32)); q *= q; q *= q; out_FragColor = vec4(vec3(0.02), .74 * smoothstep(1.02, .35, q.x + q.y)); return; }
+  if (abs(v_part.x - 2.) < .5) { vec2 q = vec2(v_p.x / (u_a.z + .32), (v_p.y - (u_a.x + u_a.y) * .5) / ((u_a.y - u_a.x) * .5 + .32)); q *= q; q *= q; out_FragColor = vec4(vec3(0.02), .74 * smoothstep(1.02, .35, q.x + q.y)); return; }
   vec3 n = normalize(v_n), e = normalize(v_eye), p = v_p;
-  bool back = dot(n, e) < 0. && v_part.x == 0.0 && !gl_FrontFacing;
+  bool back = dot(n, e) < 0. && abs(v_part.x - 0.) < .5 && !gl_FrontFacing;
   float ax = abs(p.x), aa = length(vec2(fwidth(p.y), fwidth(p.z))) + .0005;
   float sun = max(dot(n, u_sun), 0.), amb = .52 + .20 * n.z, fres = pow(1. - max(dot(n, e), 0.), 5.);
   vec3 r = reflect(-e, n), col; float gloss = 0., mirror = 0.;
-  if (v_part.x == 1.0) {
+  if (abs(v_part.x - 1.) < .5) {
     vec2 q = vec2(p.y, p.z) - v_part.yz; float rad = v_part.w, a = atan(q.y, q.x);
     col = vec3(.030);
     if (rad < .725) { float sp = abs(fract(a / 6.28318 * 5. + .5) - .5) * 2.; float open = smoothstep(.36, .44, sp + rad * .10) * smoothstep(.20, .26, rad) * smoothstep(.70, .67, rad);
@@ -145,7 +145,7 @@ void main() {
     out_FragColor = vec4(min(col * (amb + .75 * sun) + around(r) * mirror, 1.), 1.); return;
   }
   bool side = v_part.y < 11.2; float under = step(v_part.y, 2.2);
-  if (v_part.x == 0.0) {
+  if (abs(v_part.x - 0.) < .5) {
     for (int k = 0; k < 2; k++) if (ax > u_a.z * .60 && length(p.yz - vec2(k == 0 ? u_b.x : u_b.y, u_a.w)) < u_a.w + .055) discard;
     if (back) { out_FragColor = vec4(vec3(.015), 1.); return; }
   }
@@ -154,7 +154,7 @@ void main() {
   float spark = hash(floor(p.yz * 900.) + floor(p.x * 900.)); float metal = step(.05, max(max(v_paint.r, v_paint.g), v_paint.b) - 0.) ;
   col *= 1. + (spark - .5) * .10 * smoothstep(.004, .001, aa) * metal;
   float glass = 0., trim = 0., line = 0.;
-  if (v_part.x == 0.0) {
+  if (abs(v_part.x - 0.) < .5) {
     if (side && v_part.y > 6.9) {                               // side windows between belt and roof rail
       float in_ = min(min(v_part.z - .022, v_part.w - .085), min(p.y - u_d.x, u_d.y - p.y));
       glass = smoothstep(-aa, aa, in_);
